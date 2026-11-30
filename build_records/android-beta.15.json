@@ -1,0 +1,19 @@
+{
+  "coordinate": "com.evenrealities.devices:even-devices-native-android:0.1.0-beta.15",
+  "license": "Apache-2.0",
+  "source_commit": "7768baa07426d8536b0d10e3e08a9341ee3db7b2",
+  "source_tree": "78a2a429fba3eebd796632f7da7bb33832ecb482",
+  "source_repository": "https://github.com/even-realities/enterprise_sdk",
+  "working_tree_dirty": false,
+  "android_source_sha256": "cd0ad2ae3513661b004297a5dd92aadb4770b3d43d3cc5cb19b70bf7dc08fb58",
+  "gradle": "Gradle 8.12",
+  "java": "openjdk version \"21.0.11\" 2026-04-21\nOpenJDK Runtime Environment Homebrew (build 21.0.11)\nOpenJDK 64-Bit Server VM Homebrew (build 21.0.11, mixed mode, sharing)",
+  "verification": [
+    "testDebugUnitTest",
+    "lintRelease",
+    "assembleRelease",
+    "publishReleasePublicationToMavenRepository",
+    "AAR and Maven metadata checks"
+  ],
+  "remote_published": false
+}

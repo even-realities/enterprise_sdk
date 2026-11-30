@@ -18,7 +18,9 @@ For Even Hub concepts and development guidance, continue with [Even Hub: Get Sta
 
 Keep application UI, runtime permissions, license delivery, content generation, persistence of the last selected device, and explicit foreground reconnect policy in your App. Firmware must support the enterprise service and the capabilities you use. Audio additionally requires the firmware STREAM service.
 
-## Install from Maven Central
+## Install with Gradle
+
+Use the beta.15 local Maven distribution until Maven Central publishes this version. Add the extracted `maven/` directory as a Maven repository alongside `google()` and `mavenCentral()`.
 
 Add `mavenCentral()` to dependency resolution and pin the artifact in the App module:
 

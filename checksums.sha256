@@ -3,3 +3,6 @@ ff14d32f730f848f358abbe0acc49fe52785499375efb33fbce209d6b04de602  build_records/
 1e48dc1507515a83af8aba917db78e4905c41d796b11e1ef4b1956201b7945a9  source/native-sdk-0.1.0-beta.14.tar.gz
 c32984425afffda456fccccb738b0c69d29080bdbe07d503154c501eac260e78  spm/EvenDevicesSDK-0.1.0-beta.14.xcframework.zip
 6bd44d31fcef2aba9292456602dd71eee3d133d6edc91cc077e8553a54befde0  spm/provenance.json
+09e7a12c6e02365875f8a59d991ff1ccf366a9841aaae74e998816beb0dab9d4  spm/EvenDevicesSDK-0.1.0-beta.15.xcframework.zip
+31f09fccb8e6ad8e890a576ef77654c6ffed012b0bc3c82e5b8c64677e98e7f9  build_records/android-beta.15.json
+61c2a84cc3a27a4a2d013186bbe049c028fc8df5146d5e736a1182a47edfaf5b  build_records/ios-beta.15.json
