@@ -3,6 +3,7 @@ package com.fzfstudio.ezw_ble.ble.models
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothStatusCodes
+import android.bluetooth.le.ScanResult
 import android.os.Build
 import android.util.Log
 import com.fzfstudio.ezw_ble.ble.EnterpriseAuth
@@ -41,6 +42,9 @@ class BleDevice(
     @Volatile
     var needsScanBeforeConnect: Boolean = false,
 ): GsonSerializable() {
+
+    /** The scan handle preserves Android's LE address identity and stays in native memory. */
+    @Transient @Volatile internal var scanResult: ScanResult? = null
 
     /** Authorization is volatile connection state; a new GATT or teardown revokes it. */
     @Volatile private var enterpriseAuthorized = false

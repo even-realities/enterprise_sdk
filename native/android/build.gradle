@@ -18,7 +18,7 @@ apply plugin: 'maven-publish'
 
 group = 'com.evenrealities.devices'
 // Repository migration preserves the released coordinate; pass sdkVersion for a new release.
-def defaultSdkVersion = '0.1.0-beta.14'
+def defaultSdkVersion = '0.1.0-beta.15'
 version = providers.gradleProperty('sdkVersion').getOrElse(defaultSdkVersion)
 if (project.hasProperty('sdkStandaloneDistribution') && project.hasProperty('isolateFlutterBridge')) {
     throw new GradleException('Standalone SDK packaging cannot use the isolated Flutter bridge variant.')

@@ -11,6 +11,8 @@ internal data class BleConnectionAdmission(
     val source: BleConnectSource,
     /** Dart reconnect batch generation; all Flutter status events serialize this as `generation`. */
     val sessionGeneration: Long = generation,
+    /** Enterprise pair scope, independent of the physical admission generation. */
+    val enterprisePairGeneration: Long? = null,
 )
 
 /** 物理连接回调提交给 Gate 后的同步判定。 */

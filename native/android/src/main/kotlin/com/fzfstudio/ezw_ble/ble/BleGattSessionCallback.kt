@@ -59,7 +59,7 @@ internal class BleGattSessionCallback(
     /** 真实物理连接只提交给全局 Gate；Gate owner 才能开始 service discovery。 */
     private val onPhysicalConnected: (BluetoothGatt, BleDevice) -> Unit,
     /** 当前 session 进入终态时，由 manager 先释放 Gate、再清理状态并启动下一条 pipeline。 */
-    private val onSessionTerminal: (BluetoothGatt, BleConnectState, Int) -> Unit,
+    private val onSessionTerminal: (BluetoothGatt, BleConnectState, Int, Int?, Boolean) -> Unit,
     /** 查询系统蓝牙是否仍可用；蓝牙关闭时断连由系统状态监听统一处理。 */
     private val isBluetoothEnabled: () -> Boolean,
     /** 处理 ATT/GATT 操作返回授权不足；连接状态回调不得调用这个恢复入口。 */
@@ -220,6 +220,9 @@ internal class BleGattSessionCallback(
     @Volatile
     private var isHighConnectionPriority = false
 
+    // Only an accepted STATE_CONNECTED marks contact for this physical attempt.
+    @Volatile private var didReachPhysicalConnection = false
+
     /**
      * 监听物理链路连接/断开。
      *
@@ -237,6 +240,7 @@ internal class BleGattSessionCallback(
         //    否则多设备会同时占用 HCI/GATT 初始化通道。
         if (newState == BluetoothProfile.STATE_CONNECTED) {
             val connectedDevice = currentExpectedDeviceForGatt(gatt, "connection connected") ?: return
+            didReachPhysicalConnection = true
             recordPhysicalTrace(address, "connected")
             recordTraceStep(address, "connect", "success", null, "HCI", status)
             startAdaptiveLinkMonitoring(gatt, connectedDevice)
@@ -296,7 +300,7 @@ internal class BleGattSessionCallback(
                 "Connect call back: $address disconnected while connecting, fail active connect as timeout, code=$connectionStatus, lastRssi=$lastRssi, txPhy=${phyLabel(activeTxPhy)}, rxPhy=${phyLabel(activeRxPhy)}",
             )
             recordTraceStep(address, "connect", "failed", null, "HCI", status)
-            terminateSession(gatt, BleConnectState.TIMEOUT, DEFAULT_MTU)
+            terminateSession(gatt, BleConnectState.TIMEOUT, DEFAULT_MTU, gattStatus = status)
             return
         }
 
@@ -1196,14 +1200,14 @@ internal class BleGattSessionCallback(
     }
 
     /** 所有 callback 内终态统一先撤销链路监测，再交回 manager 做 Gate teardown。 */
-    private fun terminateSession(gatt: BluetoothGatt, state: BleConnectState, mtu: Int) {
+    private fun terminateSession(gatt: BluetoothGatt, state: BleConnectState, mtu: Int, gattStatus: Int? = null) {
         enterpriseStage = -1
         enterprisePayload = null
         enterpriseTimer?.cancel()
         enterpriseTimer = null
         stopAdaptiveLinkMonitoring()
         securityGateAttempts.cancel(securityGateOwner(gatt))
-        onSessionTerminal(gatt, state, mtu)
+        onSessionTerminal(gatt, state, mtu, gattStatus, !didReachPhysicalConnection)
     }
 
     /** Security Supervisor 动作到连接终态的唯一映射。 */

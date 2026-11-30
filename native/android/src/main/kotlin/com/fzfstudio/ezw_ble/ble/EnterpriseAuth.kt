@@ -21,6 +21,9 @@ internal object EnterpriseAuth {
         if (payload == null) payloads.remove(key)
         else payloads[key] = Credential(payload.copyOf(), pairGeneration)
     }
+    /** Capture the owning pair at admission, before a terminal from a retired GATT can arrive. */
+    @Synchronized fun pairGeneration(uuid: String): Long? = payloads[uuid.uppercase(Locale.ROOT)]?.pairGeneration
+
     /** Snapshot owner with bytes so delayed firmware results cannot attach to a newer pair. */
     @Synchronized fun getCredential(uuid: String): Credential? =
         payloads[uuid.uppercase(Locale.ROOT)]?.let { Credential(it.payload.copyOf(), it.pairGeneration) }

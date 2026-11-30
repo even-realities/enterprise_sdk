@@ -46,7 +46,7 @@ data class G2ConnectionEvent(val sn: String, val generation: Long, val endpoint:
 data class G2Endpoint(val address: String, val name: String)
 
 private data class G2Pair(val sn: String, val left: G2Endpoint, val right: G2Endpoint,
-                          val proofPayload: ByteArray) {
+                          val proofPayload: ByteArray, val initialLinkDeadline: Long?) {
     fun endpoint(address: String): G2Endpoint? = listOf(left, right).firstOrNull {
         it.address.equals(address, ignoreCase = true)
     }
@@ -233,9 +233,10 @@ class EvenDevicesAndroidBle private constructor() {
             }
         },
         onFailed = { sn, generation, endpoint ->
+            val failure = businessAuth.failureFor(generation)
             callbackHandler.post {
                 val notify = synchronized(this@EvenDevicesAndroidBle) {
-                    if (generation != pairGeneration) false else {
+                    if (generation != pairGeneration || pair == null) false else {
                         // Cleanup precedes host callbacks; a reentrant connectG2 must retain
                         // its replacement owner even with the same endpoint addresses.
                         ota.onConnectionFailed()
@@ -253,8 +254,16 @@ class EvenDevicesAndroidBle private constructor() {
                     }
                 }
                 if (notify) {
-                    Log.i("EvenG2Auth", "pair failed sn=$sn generation=$generation endpoint=$endpoint")
-                    g2AuthListener?.invoke(G2AuthEvent(sn, generation, false, endpoint))
+                    val reason = failure?.kind?.wireValue ?: G2PairFailure.AUTHENTICATION_FAILED.wireValue
+                    Log.i("EvenG2Auth", "pair failed sn=$sn generation=$generation endpoint=$endpoint reason=$reason")
+                    // Keep the existing Boolean callback for hosts compiled against earlier SDKs.
+                    val authListener = g2AuthListener
+                    try {
+                        connectionListener?.invoke(G2ConnectionEvent(sn, generation, endpoint, "pairFailed",
+                            failure?.attempt?.session, failure?.attempt?.attempt, reason))
+                    } finally {
+                        if (generation == pairGeneration) authListener?.invoke(G2AuthEvent(sn, generation, false, endpoint))
+                    }
                 }
             }
         },
@@ -362,7 +371,8 @@ class EvenDevicesAndroidBle private constructor() {
         }
         pairGeneration = businessAuth.beginPair(sn, leftEndpoint.address, rightEndpoint.address)
         enterpriseRetry.begin(pairGeneration, leftEndpoint.address, rightEndpoint.address)
-        pair = G2Pair(sn, leftEndpoint, rightEndpoint, payload.copyOf())
+        pair = G2Pair(sn, leftEndpoint, rightEndpoint, payload.copyOf(),
+            initialLinkDeadline = if (forVerification) null else SystemClock.elapsedRealtime() + PAIR_TIMEOUT_MS)
         connectionProgress(leftEndpoint.address, "connecting")
         connectionProgress(rightEndpoint.address, "connecting")
         EnterpriseAuth.set(leftEndpoint.address, payload, pairGeneration)
@@ -383,7 +393,7 @@ class EvenDevicesAndroidBle private constructor() {
         }
         // The second endpoint may never emit connectFinish; bound the whole pair as well.
         val expectedGeneration = pairGeneration
-        authTimers.schedule({ businessAuth.onPairTimeout(expectedGeneration) }, 25, TimeUnit.SECONDS)
+        authTimers.schedule({ businessAuth.onPairTimeout(expectedGeneration) }, PAIR_TIMEOUT_MS, TimeUnit.MILLISECONDS)
     }
 
     /**
@@ -547,7 +557,8 @@ class EvenDevicesAndroidBle private constructor() {
                 val endpoint = state.optString("uuid")
                 val session = state.optLong("sessionGeneration")
                 val attempt = state.optLong("attemptGeneration")
-                if (state.optString("connectState") == "connectFinish") {
+                val connectState = state.optString("connectState")
+                if (connectState == "connectFinish") {
                     val token = attemptOf(session, attempt) ?: return
                     if (!enterpriseRetry.mayUseBusinessChannel(pairGeneration, endpoint, token)) return
                     if (businessAuth.onTransportConnected(endpoint, session, attempt)) {
@@ -556,9 +567,9 @@ class EvenDevicesAndroidBle private constructor() {
                         authTimers.schedule({ businessAuth.onTimeout(endpoint, generation, session, attempt) },
                             3, TimeUnit.SECONDS)
                     }
-                } else if (state.optString("connectState") in TERMINAL_STATES) {
-                    // Preserve notification order when PARK emits a terminal while finishing leg one.
-                    val generation = pairGeneration
+                } else if (connectState in TERMINAL_STATES) {
+                    // A GATT admission captures its pair before an asynchronous terminal can arrive.
+                    val generation = state.optLong("enterprisePairGeneration").takeIf { it > 0L } ?: pairGeneration
                     callbackHandler.post {
                         synchronized(this@EvenDevicesAndroidBle) {
                             if (generation != pairGeneration || ota.onDisconnected(endpoint, session, attempt)) return@synchronized
@@ -571,6 +582,19 @@ class EvenDevicesAndroidBle private constructor() {
                                 EnterpriseRetryAction.RECONNECT) {
                                 scheduleEnterpriseRetry(generation, endpoint)
                             } else {
+                                if (token != null && state.optLong("enterprisePairGeneration") == generation &&
+                                    connectState in LINK_TERMINAL_STATES && !ota.busy
+                                ) {
+                                    val status = state.optInt("gattStatus", -1).takeIf { it >= 0 }
+                                    val hasTime = pair?.initialLinkDeadline?.let {
+                                        SystemClock.elapsedRealtime() + INITIAL_LINK_RETRY_DELAY_MS < it
+                                    } == true
+                                    if (businessAuth.onTransportFailure(endpoint, generation, token, status,
+                                            state.optBoolean("beforePhysicalContact"), hasTime,
+                                            timedOut = connectState == "timeout" && status == null)) {
+                                        scheduleInitialLinkRetry(generation, endpoint, token)
+                                    }
+                                }
                                 businessAuth.onDisconnected(endpoint, session, attempt)
                             }
                         }
@@ -651,7 +675,7 @@ class EvenDevicesAndroidBle private constructor() {
         traceAuth(endpoint, token.session, token.attempt, "8403 result=$result")
         if (result == 0) connectionProgress(endpoint, "enterpriseAuthorized", token.session, token.attempt)
         if (enterpriseRetry.onResult(generation, endpoint, token, result, reason) == EnterpriseRetryAction.FAIL) {
-            businessAuth.failEnterpriseEndpoint(endpoint, generation)
+            businessAuth.failEnterpriseEndpoint(endpoint, generation, token)
         }
     }
 
@@ -692,6 +716,29 @@ class EvenDevicesAndroidBle private constructor() {
         }
     }
 
+    /** Start one fresh foreground GATT for the failed leg. Pair ownership may change during the delay. */
+    private fun scheduleInitialLinkRetry(generation: Long, endpointId: String, failed: EnterpriseAttempt) {
+        traceAuth(endpointId, failed.session, failed.attempt, "initial link status=133 retry=1 delayMs=$INITIAL_LINK_RETRY_DELAY_MS")
+        connectionProgress(endpointId, "linkRetrying", failed.session, failed.attempt)
+        callbackHandler.postDelayed({
+            synchronized(this@EvenDevicesAndroidBle) {
+                val current = pair?.takeIf { pairGeneration == generation && !ota.busy } ?: return@synchronized
+                val endpoint = current.endpoint(endpointId) ?: return@synchronized
+                if (!businessAuth.ownsInitialLinkRetry(endpointId, generation, failed)) return@synchronized
+                val deadline = current.initialLinkDeadline ?: return@synchronized
+                if (SystemClock.elapsedRealtime() >= deadline) {
+                    businessAuth.failInitialLinkRetry(endpointId, generation, failed, G2PairFailure.CONNECTION_TIMEOUT)
+                    return@synchronized
+                }
+                EnterpriseAuth.set(endpoint.address, current.proofPayload, generation)
+                runCatching { manager.connect(G2_CONFIG, endpoint.address, endpoint.name, current.sn) }
+                    .onFailure {
+                        businessAuth.failInitialLinkRetry(endpointId, generation, failed, G2PairFailure.CONNECTION_FAILED)
+                    }
+            }
+        }, INITIAL_LINK_RETRY_DELAY_MS)
+    }
+
     /** Native terminal is posted after teardown; the new connect must create a fresh attempt. */
     private fun scheduleEnterpriseRetry(generation: Long, endpointId: String) {
         callbackHandler.post {
@@ -719,6 +766,10 @@ class EvenDevicesAndroidBle private constructor() {
 
     companion object {
         const val G2_CONFIG = "G2"
+        private const val PAIR_TIMEOUT_MS = 25_000L
+        private const val INITIAL_LINK_RETRY_DELAY_MS = 400L
+        private val LINK_TERMINAL_STATES = setOf("boundFail", "serviceFail", "charsFail", "timeout",
+            "systemError", "securityRecoveryExhausted")
         private val TERMINAL_STATES = setOf("disconnectByUser", "disconnectFromSys", "boundFail",
             "serviceFail", "charsFail", "timeout", "bleError", "systemError",
             "securityRecoveryExhausted")

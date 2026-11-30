@@ -2,7 +2,7 @@
 
 The Even Devices Android SDK connects an Android App directly to enterprise-enabled Even G2 glasses. It runs in Kotlin/Java without Flutter. It owns Bluetooth connections, license selection and authorization, dual-leg business authentication, Even Hub pages and heartbeat, glasses microphone decoding, time synchronization, and G2 firmware upgrades.
 
-This guide targets Maven artifact **0.1.0-beta.14**. Native source reference: `f931d52d4716fd150f885f5168b64faabf20783a`. Companion Flutter plugin reference: `ea53058edac83a6d7ecc6406593ab383c1f41e48`.
+This guide targets Maven artifact **0.1.0-beta.15**.
 
 For Even Hub concepts and development guidance, continue with [Even Hub: Get Started / Overview](https://hub.evenrealities.com/docs/get-started/overview). The Kotlin interfaces and limits below describe this native release; JavaScript Web SDK names are not interchangeable with them.
 
@@ -43,7 +43,7 @@ android {
 }
 
 dependencies {
-    implementation("com.evenrealities.devices:even-devices-native-android:0.1.0-beta.14")
+    implementation("com.evenrealities.devices:even-devices-native-android:0.1.0-beta.15")
 }
 ```
 
@@ -113,6 +113,10 @@ sequenceDiagram
 The enterprise route uses service `00002760-08C2-11E1-9073-0E8AC72E8450`, business RX `…8401`, business TX `…8402` and AUTH `…8403`. The SDK owns the payload encoder, subscription order, write-with-response, bounded authorization retries and connection generation checks. It does not use the old `5450/5401/5402/5403` entry. Business AUTH is the AuthMgr protocol on `8401/8402`, not the old shared-key write to `5403`.
 
 A physical connection, successful `8403`, or raw `connectFinish` alone does not mean the pair is ready. Enable business actions only after `G2AuthEvent.ready == true` for your current pair generation. `onG2ConnectionEvent` reports individual endpoint phases such as `connecting`, `enterpriseAuthorized`, `businessAuthenticating`, `ready` and `disconnected`.
+
+For a fresh foreground pair, `linkRetrying` reports the single same-endpoint retry after a pre-contact GATT `133`. A peer that is already `ready` keeps its current session and attempt during the retry. Both endpoints must still be ready before the whole pair becomes usable.
+
+For terminal failures, handle `phase == "pairFailed"` on `onG2ConnectionEvent`. The `failure` field is `connectionFailed` for a link or GATT setup failure, `connectionTimeout` if transport did not become ready in time, or `authenticationFailed` for an enterprise or AuthMgr failure. The event includes the failed endpoint and its session and attempt when available. The existing Boolean `G2AuthEvent` follows for the same generation.
 
 Enterprise `8403` result meanings in this release are:
 
@@ -436,4 +440,4 @@ Documentation date: 2026-11-11. Native source and releases are maintained in [en
 
 - [Enterprise Flutter SDK](https://github.com/even-realities/flutter_enterprise_sdk/blob/main/docs/enterprise/enterprise-flutter-sdk.md)
 - [iOS Swift](enterprise-ios-sdk.md)
-- [Shared logical command contract](https://github.com/even-realities/enterprise_sdk/blob/0.1.0-beta.14/native/protocol/evenhub_commands.json)
+- [Shared logical command contract](https://github.com/even-realities/enterprise_sdk/blob/0.1.0-beta.15/native/protocol/evenhub_commands.json)

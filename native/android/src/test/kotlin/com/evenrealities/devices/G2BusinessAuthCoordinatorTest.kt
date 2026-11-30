@@ -14,6 +14,100 @@ class G2BusinessAuthCoordinatorTest {
     private val ack = "aa12df08010180000804102a1a004c3c"
         .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
+    @Test fun initial133RetriesOnlyThatLegAndPreservesThePeerReadyAttempt() {
+        val committed = mutableListOf<Pair<String, Long>>()
+        val ready = mutableListOf<Long>()
+        val auth = G2BusinessAuthCoordinator(
+            send = { _, _, _, _ -> true },
+            commitEndpoint = { endpoint, _, attempt -> committed += endpoint to attempt; true },
+            onReady = { _, generation -> ready += generation },
+            onFailed = { _, _, _ -> fail("unexpected pair failure") },
+            identifiers = { 7 to 42 },
+        )
+        val generation = auth.beginPair("S211GABE130301", "left", "right")
+        fun authorize(endpoint: String, owner: EnterpriseAttempt) {
+            assertTrue(auth.onTransportConnected(endpoint, owner.session, owner.attempt))
+            auth.onReceive(endpoint, owner.session, owner.attempt, ack)
+            auth.onReceive(endpoint, owner.session, owner.attempt, push)
+            auth.onWriteCompleted(endpoint, owner.session, owner.attempt, true)
+        }
+        val left = EnterpriseAttempt(10, 11)
+        val rightFailed = EnterpriseAttempt(20, 21)
+        authorize("left", left)
+        assertTrue(auth.onTransportFailure("right", generation, rightFailed, 133, true, true, false))
+        assertFalse(auth.onTransportFailure("right", generation, rightFailed, 133, true, true, false))
+        assertTrue(auth.ownsInitialLinkRetry("right", generation, rightFailed))
+        assertEquals(G2BusinessAuthCoordinator.ReadyAttempt(10, 11), auth.readyAttempt("left", generation))
+        assertTrue(ready.isEmpty())
+
+        authorize("right", EnterpriseAttempt(30, 31))
+        assertFalse(auth.ownsInitialLinkRetry("right", generation, rightFailed))
+        assertEquals(listOf("left" to 11L, "right" to 31L), committed)
+        assertEquals(listOf(generation), ready)
+    }
+
+    @Test fun second133EndsThePairWithTheNewFailedAttempt() {
+        val endpoints = mutableListOf<String>()
+        val auth = G2BusinessAuthCoordinator(
+            send = { _, _, _, _ -> true }, commitEndpoint = { _, _, _ -> true },
+            onReady = { _, _ -> fail("unexpected ready") },
+            onFailed = { _, _, endpoint -> endpoints += endpoint },
+        )
+        val generation = auth.beginPair("S211GABE130301", "left", "right")
+        val first = EnterpriseAttempt(1, 1)
+        val second = EnterpriseAttempt(2, 2)
+        assertTrue(auth.onTransportFailure("left", generation, first, 133, true, true, false))
+        assertFalse(auth.onTransportFailure("left", generation, second, 133, true, true, false))
+        assertEquals(listOf("left"), endpoints)
+        assertEquals(G2BusinessAuthCoordinator.Failure(generation, G2PairFailure.CONNECTION_FAILED, second),
+            auth.failureFor(generation))
+        assertFalse(auth.ownsInitialLinkRetry("left", generation, first))
+    }
+
+    @Test fun retryRequiresPreContact133AndExpiresWithTheOwner() {
+        val auth = G2BusinessAuthCoordinator(
+            send = { _, _, _, _ -> true }, commitEndpoint = { _, _, _ -> true },
+            onReady = { _, _ -> fail("unexpected ready") }, onFailed = { _, _, _ -> },
+        )
+        val physical = EnterpriseAttempt(1, 1)
+        val retired = auth.beginPair("S211GABE130301", "left", "right")
+        assertTrue(auth.onTransportFailure("left", retired, physical, 133, true, true, false))
+        auth.cancel()
+        val current = auth.beginPair("S211GABE130301", "left", "right")
+        assertFalse(auth.ownsInitialLinkRetry("left", retired, physical))
+        assertFalse(auth.onTransportFailure("left", retired, physical, 133, true, true, false))
+        assertNull(auth.failureFor(current))
+        assertFalse(auth.onTransportFailure("left", current, physical, 133, false, true, false))
+        assertEquals(G2PairFailure.CONNECTION_FAILED, auth.failureFor(current)?.kind)
+
+        val outOfTime = auth.beginPair("S211GABE130301", "left", "right")
+        assertFalse(auth.onTransportFailure("left", outOfTime, physical, 133, true, false, false))
+        assertEquals(G2PairFailure.CONNECTION_FAILED, auth.failureFor(outOfTime)?.kind)
+    }
+
+    @Test fun classifiesLinkTimeoutAndAuthFailureIndependently() {
+        val auth = G2BusinessAuthCoordinator(
+            send = { _, _, _, _ -> true }, commitEndpoint = { _, _, _ -> true },
+            onReady = { _, _ -> fail("unexpected ready") }, onFailed = { _, _, _ -> },
+        )
+        val identity = EnterpriseAttempt(5, 6)
+        val waitingLink = auth.beginPair("S211GABE130301", "left", "right")
+        assertFalse(auth.onTransportFailure("left", waitingLink, identity, null, true, true, true))
+        assertEquals(G2PairFailure.CONNECTION_TIMEOUT, auth.failureFor(waitingLink)?.kind)
+        val missingBroadcast = auth.beginPair("S211GABE130301", "left", "right")
+        auth.onPairTimeout(missingBroadcast)
+        assertEquals(G2PairFailure.CONNECTION_TIMEOUT, auth.failureFor(missingBroadcast)?.kind)
+
+        val rejected = auth.beginPair("S211GABE130301", "left", "right")
+        auth.failEnterpriseEndpoint("left", rejected, identity)
+        assertEquals(G2BusinessAuthCoordinator.Failure(rejected, G2PairFailure.AUTHENTICATION_FAILED, identity),
+            auth.failureFor(rejected))
+        val noAuthReply = auth.beginPair("S211GABE130301", "left", "right")
+        assertTrue(auth.onTransportConnected("left", identity.session, identity.attempt))
+        auth.onTimeout("left", noAuthReply, identity.session, identity.attempt)
+        assertEquals(G2PairFailure.AUTHENTICATION_FAILED, auth.failureFor(noAuthReply)?.kind)
+    }
+
     @Test fun bothLegsMustCommitBeforeReadyAndOldAttemptCannotPass() {
         val sent = mutableListOf<String>()
         val committed = mutableListOf<String>()

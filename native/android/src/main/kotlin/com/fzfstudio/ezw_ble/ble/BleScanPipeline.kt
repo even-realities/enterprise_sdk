@@ -92,6 +92,14 @@ internal class BleScanPipeline(
                     bleConfig = bleConfig,
                     advertisedName = advertisedName,
                 )
+                // Refresh the handle only when this packet also proves the cached SN.
+                if (stableDevice === cachedScanDevice &&
+                    resolveDeviceSn(bleConfig, advertisedName, result.scanRecord?.bytes) == stableDevice.sn
+                ) {
+                    stableDevice.scanResult = result
+                    expirePendingScanConnects()
+                    tryConnectFromPendingScan(stableDevice)
+                }
                 emitIfMatchCountSatisfied(bleConfig, stableDevice.sn, stableDevice)
                 return
             }
@@ -105,6 +113,7 @@ internal class BleScanPipeline(
 
             // 6. 进入统一缓存/待连接命中/扫描结果聚合流程。
             val bleDevice = device.toBleDevice(bleConfig, advertisedName, deviceSn, result.rssi)
+            bleDevice.scanResult = result
             cacheAndRouteDevice(bleDevice)
             emitIfMatchCountSatisfied(bleConfig, deviceSn, bleDevice)
         } catch (error: Exception) {
@@ -189,6 +198,7 @@ internal class BleScanPipeline(
 
         // 4. 使用真实 SN 重建 BleDevice，并替换同 address 的旧缓存。
         val bleDevice = result.device.toBleDevice(bleConfig, advertisedName, parsedSn, result.rssi)
+        bleDevice.scanResult = result
         synchronized(scanResultTemp) {
             scanResultTemp.removeAll { it.uuid == result.device.address }
             scanResultTemp.add(bleDevice)

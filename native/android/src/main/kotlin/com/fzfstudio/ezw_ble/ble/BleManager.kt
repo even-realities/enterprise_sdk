@@ -1416,7 +1416,7 @@ class BleManager private constructor() {
         }
 
         // 7. 绑定类设备必须有稳定 name；不能用 MAC 伪装 name，否则会污染 SN/name 匹配。
-        if (failIfForegroundConnectNameMissing(plan)) {
+        if (!plan.needsExactScan && failIfForegroundConnectNameMissing(plan)) {
             return
         }
 
@@ -1494,11 +1494,23 @@ class BleManager private constructor() {
      */
     private fun resolveForegroundConnectPlan(request: BleConnectRequest, bleConfig: BleConfig): BleConnectPlan {
         // 1. Android 允许按 MAC 构造 BluetoothDevice；是否真能连接由后续扫描/GATT 阶段验证。
-        val remoteDevice = bluetoothAdapter.getRemoteDevice(request.uuid)
-
-        // 2. 本地缓存用于复用已知设备名，也用于识别是否需要扫描刷新协议栈缓存。
+        val systemDevice = bluetoothAdapter.getRemoteDevice(request.uuid)
+        val isOsConnected = isSystemGattConnected(request.uuid)
         val cachedDevice = connectedDevices.firstOrNull { it.uuid == request.uuid }
-        val cachedScanName = findCachedScanName(request.uuid, request.name, request.sn)
+        val enterprise = bleConfig.securityGate?.serviceUUID == EnterpriseAuth.service
+        // After removing a bond, the bare MAC does not convey the LE address type to Android.
+        // A recent advertisement must belong to this endpoint, since both G2 legs share the SN.
+        val scanDevice = if (enterprise && !isOsConnected) synchronized(scanResultTemp) {
+            scanResultTemp.firstOrNull { it.matchesEnterpriseEndpoint(request.belongConfig, request.uuid, request.sn) }
+        } else null
+        val exactScan = scanDevice?.scanResult?.takeIf {
+            isFreshEnterpriseScan(SystemClock.elapsedRealtime(), it.timestampNanos)
+        }
+        val remoteDevice = exactScan?.device ?: systemDevice
+        val needsExactScan = enterprise && !isOsConnected && exactScan == null &&
+            (systemDevice.bondState != BluetoothDevice.BOND_BONDED || cachedDevice?.needsScanBeforeConnect == true)
+        val cachedScanName = if (enterprise) scanDevice?.name else
+            findCachedScanName(request.uuid, request.name, request.sn)
 
         // 3. 设备名优先级：系统名 > Dart 入参 name > 扫描缓存名 > 本地设备缓存名。
         val resolvedName = resolveBleDeviceName(
@@ -1508,15 +1520,14 @@ class BleManager private constructor() {
         )
 
         // 4. 系统已 GATT connected 的设备可能不广播，后续不能依赖扫描命中判断存在性。
-        val isOsConnected = isSystemGattConnected(request.uuid)
         if (isOsConnected) {
             cachedDevice?.needsScanBeforeConnect = false
             sendLog(BleLoggerTag.d, "Start connect: ${request.uuid}, already connected at system GATT, direct connect without scan")
         }
 
         // 5. 缓存刷新和名称补齐拆开记录，日志定位时能看清为什么会先扫描。
-        val needsScanForCache = cachedDevice?.needsScanBeforeConnect == true
-        val needsScanForName = !request.isWaitingDevice && cachedDevice == null && resolvedName == null
+        val needsScanForCache = exactScan == null && cachedDevice?.needsScanBeforeConnect == true
+        val needsScanForName = exactScan == null && !request.isWaitingDevice && cachedDevice == null && resolvedName == null
 
         return BleConnectPlan(
             request = request,
@@ -1528,6 +1539,8 @@ class BleManager private constructor() {
             isOsConnected = isOsConnected,
             needsScanForCache = needsScanForCache,
             needsScanForName = needsScanForName,
+            needsExactScan = needsExactScan,
+            usesExactScan = exactScan != null,
         )
     }
 
@@ -2133,10 +2146,15 @@ class BleManager private constructor() {
             plan.request.logMessage(plan.resolvedName, connectedDevices.size, scanResultTemp.size),
         )
 
-        // 2. 第二条日志保留 Android 系统设备字段，便于识别 bond/type/name 异常。
+        val addressSource = when {
+            plan.usesExactScan -> "scan"
+            plan.needsExactScan -> "waitingForScan"
+            else -> "system"
+        }
+        // Android's device type alone cannot identify public vs random. Log the handle's origin.
         sendLog(
             BleLoggerTag.e,
-            "Start connect: ${plan.request.uuid}, remote device = ${plan.remoteDevice.name}, resolved name = ${plan.resolvedName}, type = ${plan.remoteDevice.type}, state = ${plan.remoteDevice.bondState}",
+            "Start connect: ${plan.request.uuid}, remote device = ${plan.remoteDevice.name}, resolved name = ${plan.resolvedName}, type = ${plan.remoteDevice.type}, state = ${plan.remoteDevice.bondState}, addressSource=$addressSource",
         )
     }
 
@@ -2396,6 +2414,7 @@ class BleManager private constructor() {
                     plan.resolvedName ?: bleDevice.name,
                     BleConnectState.SYSTEM_ERROR,
                     source = BleConnectSource.FOREGROUND,
+                    enterprisePairGeneration = currentAdmissions[reconnectKey(plan.request.uuid)]?.enterprisePairGeneration,
                 )
                 false
             } else {
@@ -4213,6 +4232,13 @@ class BleManager private constructor() {
             bondState: Int,
             previousBondState: Int,
         ) {
+            if (previousBondState == BluetoothDevice.BOND_BONDED && bondState == BluetoothDevice.BOND_NONE) {
+                // Scan handles from before Forget can no longer prove controller address state.
+                synchronized(scanResultTemp) {
+                    scanResultTemp.firstOrNull { it.uuid.equals(device.address, ignoreCase = true) }
+                        ?.scanResult = null
+                }
+            }
             // 1、广播只提供系统状态；先解析 endpoint，找不到当前设备时直接 fail-closed。
             val connectedDevice = findConnectedDevice(device.address)
             if (connectedDevice == null) {
@@ -4473,6 +4499,10 @@ class BleManager private constructor() {
 
     /// 待扫描连接请求是否与扫描结果匹配。
     private fun matchesPendingScan(device: BleDevice, pending: BlePendingScanConnect): Boolean {
+        val config = bleConfigs.firstOrNull { it.name == pending.belongConfig }
+        if (config?.securityGate?.serviceUUID == EnterpriseAuth.service) {
+            return device.matchesEnterpriseEndpoint(pending.belongConfig, pending.uuid, pending.sn)
+        }
         return pending.uuid.equals(device.uuid, ignoreCase = true) ||
             (pending.name.isNotEmpty() && pending.name == device.name) ||
             (pending.sn.isNotEmpty() && pending.sn == device.sn)
@@ -4666,9 +4696,12 @@ class BleManager private constructor() {
                 // 3. 真实 STATE_CONNECTED 只进入 Gate；callback 本身不启动 service discovery。
                 onPhysicalConnected(gatt, device, admission, afterUpgrade)
             },
-            onSessionTerminal = { gatt, state, mtu ->
-                // 4. 终态由 manager 按「释放 Gate -> 清理旧链路 -> 启动 next」顺序原子推进。
-                handleTerminalConnectState(gatt, admission, state, mtu, scheduleAutoReconnect = !enterpriseFailed)
+            onSessionTerminal = { gatt, state, mtu, gattStatus, beforePhysicalContact ->
+                // Transfer raw status only after the exact old GATT is torn down.
+                handleTerminalConnectState(
+                    gatt, admission, state, mtu, scheduleAutoReconnect = !enterpriseFailed,
+                    gattStatus = gattStatus, beforePhysicalContact = beforePhysicalContact,
+                )
             },
             onEnterpriseFailure = { gatt, device ->
                 if (currentAdmissionFor(admission) != null && device.myGatt === gatt) {
@@ -4812,6 +4845,9 @@ class BleManager private constructor() {
             sessionGeneration = if (sessionGeneration > 0L) sessionGeneration else generation,
             sessionId = connectionSessionSequence.incrementAndGet(),
             source = source,
+            enterprisePairGeneration = if (source == BleConnectSource.FOREGROUND) {
+                EnterpriseAuth.pairGeneration(endpointId)
+            } else null,
         )
         connectionAdmissionGate.registerAttempt(endpointId, generation)
         currentAdmissions[key] = admission
@@ -5387,6 +5423,8 @@ class BleManager private constructor() {
         state: BleConnectState,
         mtu: Int,
         scheduleAutoReconnect: Boolean = true,
+        gattStatus: Int? = null,
+        beforePhysicalContact: Boolean = false,
     ) {
         terminateConnectionAdmission(
             expectedAdmission = expectedAdmission,
@@ -5395,6 +5433,8 @@ class BleManager private constructor() {
             state = state,
             mtu = mtu,
             scheduleAutoReconnect = scheduleAutoReconnect,
+            gattStatus = gattStatus,
+            beforePhysicalContact = beforePhysicalContact,
         )
     }
 
@@ -5410,6 +5450,8 @@ class BleManager private constructor() {
         state: BleConnectState,
         mtu: Int = 247,
         scheduleAutoReconnect: Boolean = true,
+        gattStatus: Int? = null,
+        beforePhysicalContact: Boolean = false,
     ) {
         val current = currentAdmissionFor(expectedAdmission)
         if (current == null) {
@@ -5479,6 +5521,10 @@ class BleManager private constructor() {
             generation = current.sessionGeneration,
             attemptGeneration = current.generation,
             scheduleAutoReconnect = scheduleAutoReconnect,
+            // 8403 rejection has its own exact event and retry policy.
+            enterprisePairGeneration = current.enterprisePairGeneration.takeIf { scheduleAutoReconnect },
+            gattStatus = gattStatus,
+            beforePhysicalContact = beforePhysicalContact,
         )
     }
 
@@ -5905,6 +5951,9 @@ class BleManager private constructor() {
         sessionGeneration: Long = 0L,
         attemptGeneration: Long = 0L,
         pairingPhase: String? = null,
+        enterprisePairGeneration: Long? = null,
+        gattStatus: Int? = null,
+        beforePhysicalContact: Boolean = false,
     ) {
         val legacyGeneration = sessionGeneration.takeIf { it > 0L } ?: attemptGeneration
         val nativeTrace = nativeTraceSnapshot(uuid)
@@ -5921,6 +5970,11 @@ class BleManager private constructor() {
                 .also { payload ->
                     nativeTrace?.let { payload.put("nativeTrace", it) }
                     pairingPhase?.let { payload.put("pairingPhase", it) }
+                    enterprisePairGeneration?.let { payload.put("enterprisePairGeneration", it) }
+                    gattStatus?.let {
+                        payload.put("gattStatus", it)
+                        payload.put("beforePhysicalContact", beforePhysicalContact)
+                    }
                 }
                 .toString()
             BleEC.CONNECT_STATUS.event?.success(json)
@@ -5980,6 +6034,9 @@ class BleManager private constructor() {
         armAutoReconnect: Boolean = true,
         traceCauseDomain: String? = null,
         traceCauseCode: Int? = null,
+        enterprisePairGeneration: Long? = null,
+        gattStatus: Int? = null,
+        beforePhysicalContact: Boolean = false,
     ) {
         val key = reconnectKey(uuid)
         // Diagnostic cause metadata is observational only and never participates
@@ -6089,6 +6146,9 @@ class BleManager private constructor() {
             effectiveSource,
             eventSessionGeneration,
             effectiveAttemptGeneration,
+            enterprisePairGeneration = enterprisePairGeneration,
+            gattStatus = gattStatus,
+            beforePhysicalContact = beforePhysicalContact,
         )
         if (scheduleAutoReconnect &&
             !EnterpriseAuth.hasFailed(uuid, eventSessionGeneration, effectiveAttemptGeneration) &&

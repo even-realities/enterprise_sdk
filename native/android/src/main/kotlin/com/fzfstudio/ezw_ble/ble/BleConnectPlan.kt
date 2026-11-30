@@ -16,7 +16,7 @@ internal data class BleConnectPlan(
     val request: BleConnectRequest,
     /** 请求命中的 BLE 配置，用于连接超时、私有服务和自动回连策略。 */
     val config: BleConfig,
-    /** Android BluetoothAdapter 按地址解析出来的系统设备句柄。 */
+    /** Android system or exact advertisement device handle used to open GATT. */
     val remoteDevice: BluetoothDevice,
     /** 插件本地连接缓存中已有的设备；为空表示这是新的连接身份。 */
     val cachedDevice: BleDevice?,
@@ -30,6 +30,9 @@ internal data class BleConnectPlan(
     val needsScanForCache: Boolean,
     /** 首次连接是否因为系统设备名为空而需要先扫描补齐广播名。 */
     val needsScanForName: Boolean,
+    /** An unbonded enterprise endpoint must have a fresh, exact advertisement before GATT. */
+    val needsExactScan: Boolean = false,
+    val usesExactScan: Boolean = false,
 ) {
     /**
      * 判断本次连接是否需要在打开 GATT 前先刷新扫描缓存。
@@ -45,7 +48,7 @@ internal data class BleConnectPlan(
         if (isOsConnected) return false
 
         // 3. 只有缓存要求刷新或缺失稳定名称时，才需要先扫描再回到 connect。
-        return needsScanForCache || needsScanForName
+        return !needsExactScan && (needsScanForCache || needsScanForName)
     }
 
     /**
@@ -55,6 +58,10 @@ internal data class BleConnectPlan(
      * 主动连接时避免盲连一个当前完全不可见的设备。
      */
     fun shouldWaitForVisibleAdvertisement(isVisibleInScan: Boolean): Boolean {
+        // A direct request or a matching SN from the other leg cannot supply LE address type.
+        if (needsExactScan) return true
+        if (usesExactScan) return false
+
         // 1. directConnect 明确跳过扫描可见性检查。
         if (request.directConnect) return false
 
@@ -68,3 +75,11 @@ internal data class BleConnectPlan(
         return !isVisibleInScan
     }
 }
+
+/** Both legs share the SN, so enterprise scan routing requires the original address too. */
+internal fun BleDevice.matchesEnterpriseEndpoint(config: String, address: String, sn: String): Boolean =
+    belongConfig.name == config && sn.isNotBlank() && this.sn == sn && uuid.equals(address, ignoreCase = true)
+
+/** Android scan timestamps and elapsedRealtime use the same monotonic clock. */
+internal fun isFreshEnterpriseScan(nowMillis: Long, scanTimestampNanos: Long): Boolean =
+    scanTimestampNanos > 0L && nowMillis - scanTimestampNanos / 1_000_000 in 0L..15_000L

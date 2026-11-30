@@ -6,7 +6,7 @@ and firmware updates. `EvenDevicesSDK` owns CoreBluetooth, enterprise and busine
 authentication, page heartbeats, LC3 decoding and the OTA transaction. It does not
 require Flutter.
 
-This guide describes **0.1.0-beta.14**, iOS **15.0+**. It covers G2 only. R1,
+This guide describes **0.1.0-beta.15**, iOS **15.0+**. It covers G2 only. R1,
 consumer services, a notification composition/file-transfer API and background
 state restoration are outside this release's high-level API. A low-level
 `notification` business SID exists; it is not a complete notification feature.
@@ -21,7 +21,7 @@ are not interchangeable with them.
 
 In Xcode, choose **File → Add Package Dependencies**, enter
 `https://github.com/even-realities/enterprise_sdk.git`, select the exact
-version **0.1.0-beta.14**, and add **EvenDevicesSDK** to your app target.
+version **0.1.0-beta.15**, and add **EvenDevicesSDK** to your app target.
 
 For a Swift package consumer:
 
@@ -29,7 +29,7 @@ For a Swift package consumer:
 // Package.swift dependency
 .package(
     url: "https://github.com/even-realities/enterprise_sdk.git",
-    exact: "0.1.0-beta.14"
+    exact: "0.1.0-beta.15"
 )
 
 // Consumer target dependency
@@ -514,4 +514,4 @@ Documentation date: 2026-11-11. Native source and SPM releases are maintained in
 
 - [Enterprise Flutter SDK](https://github.com/even-realities/flutter_enterprise_sdk/blob/main/docs/enterprise/enterprise-flutter-sdk.md)
 - [Android Kotlin](enterprise-android-sdk.md)
-- [Shared logical command contract](https://github.com/even-realities/enterprise_sdk/blob/0.1.0-beta.14/native/protocol/evenhub_commands.json)
+- [Shared logical command contract](https://github.com/even-realities/enterprise_sdk/blob/0.1.0-beta.15/native/protocol/evenhub_commands.json)

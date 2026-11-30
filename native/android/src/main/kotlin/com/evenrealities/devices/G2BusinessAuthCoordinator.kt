@@ -1,6 +1,12 @@
 package com.evenrealities.devices
 
-/** Native business AUTH lifecycle after the BLE engine emits enterprise connectFinish. */
+internal enum class G2PairFailure(val wireValue: String) {
+    CONNECTION_FAILED("connectionFailed"),
+    CONNECTION_TIMEOUT("connectionTimeout"),
+    AUTHENTICATION_FAILED("authenticationFailed"),
+}
+
+/** Transport and AUTH must both commit on the original two endpoints before whole-pair READY. */
 class G2BusinessAuthCoordinator(
     private val send: (endpointId: String, packet: ByteArray, session: Long, attempt: Long) -> Boolean,
     private val commitEndpoint: (endpointId: String, session: Long, attempt: Long) -> Boolean,
@@ -12,10 +18,13 @@ class G2BusinessAuthCoordinator(
 ) {
     /** Exact physical owner exposed only after this leg has completed business AUTH. */
     data class ReadyAttempt(val session: Long, val attempt: Long)
+    internal data class Failure(val generation: Long, val kind: G2PairFailure, val attempt: EnterpriseAttempt?)
     private enum class Phase { WAIT_TRANSPORT, WAIT_RESPONSE, READY }
     private data class Leg(var phase: Phase = Phase.WAIT_TRANSPORT, var session: Long = 0, var attempt: Long = 0,
                            var writeAcknowledged: Boolean = false, var commandAccepted: Boolean = false,
-                           var authenticated: Boolean = false)
+                           var authenticated: Boolean = false,
+                           var initialLinkRetried: Boolean = false,
+                           var failedTransport: EnterpriseAttempt? = null)
     private data class PairOwner(
         val sn: String,
         val generation: Long,
@@ -27,6 +36,11 @@ class G2BusinessAuthCoordinator(
 
     private var generation = 0L
     private var current: PairOwner? = null
+    private var lastFailure: Failure? = null
+
+    /** Read during the synchronous legacy failure callback, before dispatching to the host. */
+    @Synchronized
+    internal fun failureFor(generation: Long): Failure? = lastFailure?.takeIf { it.generation == generation }
 
     @Synchronized
     fun beginPair(sn: String, leftId: String, rightId: String): Long {
@@ -34,6 +48,7 @@ class G2BusinessAuthCoordinator(
         generation++
         val (sync, magic) = identifiers(generation)
         require(sync in 0..255 && magic in 1..127)
+        lastFailure = null
         current = PairOwner(sn, generation, sync, magic, mapOf(leftId to Leg(), rightId to Leg()))
         return generation
     }
@@ -51,7 +66,7 @@ class G2BusinessAuthCoordinator(
                 return false
             }
         } catch (_: Exception) {
-            fail(owner, endpointId)
+            fail(owner, endpointId, attempt = EnterpriseAttempt(session, attempt))
             return false
         }
         if (current !== owner) return false
@@ -146,7 +161,51 @@ class G2BusinessAuthCoordinator(
             // An old terminal callback must not fail a newly begun pair before its GATT identity arrives.
             it.session > 0L && it.session == session && it.attempt == attempt
         } ?: return
-        fail(owner, endpointId)
+        fail(owner, endpointId, G2PairFailure.CONNECTION_FAILED)
+    }
+
+    /**
+     * The manager only forwards a terminated, exact admission. Before contact, raw 133 gets one
+     * retry on this leg. The peer's attempt and AUTH receipts stay bound to their original GATT.
+     */
+    @Synchronized
+    internal fun onTransportFailure(
+        endpointId: String,
+        expectedGeneration: Long,
+        attempt: EnterpriseAttempt,
+        gattStatus: Int?,
+        beforePhysicalContact: Boolean,
+        canRetry: Boolean,
+        timedOut: Boolean,
+    ): Boolean {
+        val owner = current?.takeIf { it.generation == expectedGeneration } ?: return false
+        val leg = owner.legs[endpointId]?.takeIf { it.phase == Phase.WAIT_TRANSPORT } ?: return false
+        if (leg.failedTransport == attempt) return false
+        leg.failedTransport = attempt
+        if (gattStatus == 133 && beforePhysicalContact && canRetry && !leg.initialLinkRetried) {
+            leg.initialLinkRetried = true
+            return true
+        }
+        fail(owner, endpointId, if (timedOut) G2PairFailure.CONNECTION_TIMEOUT else G2PairFailure.CONNECTION_FAILED,
+            attempt)
+        return false
+    }
+
+    /** The delayed retry may start only while the same pair and exact failed attempt still own this leg. */
+    @Synchronized
+    internal fun ownsInitialLinkRetry(endpointId: String, generation: Long, attempt: EnterpriseAttempt): Boolean =
+        current?.takeIf { it.generation == generation }?.legs?.get(endpointId)?.let {
+            it.phase == Phase.WAIT_TRANSPORT && it.initialLinkRetried && it.failedTransport == attempt
+        } == true
+
+    /** The caller still holds the retry's pair scope when GATT submission fails or loses its window. */
+    @Synchronized
+    internal fun failInitialLinkRetry(
+        endpointId: String, generation: Long, attempt: EnterpriseAttempt, kind: G2PairFailure,
+    ) {
+        if (!ownsInitialLinkRetry(endpointId, generation, attempt)) return
+        val owner = current ?: return
+        fail(owner, endpointId, kind, attempt)
     }
 
     /** A missing connectFinish is bounded independently of the per-leg AuthMgr reply timer. */
@@ -156,7 +215,9 @@ class G2BusinessAuthCoordinator(
             it.generation == expectedGeneration && it.timeoutEpoch == expectedEpoch
         } ?: return
         val incomplete = owner.legs.entries.firstOrNull { it.value.phase != Phase.READY } ?: return
-        fail(owner, incomplete.key)
+        val kind = if (incomplete.value.phase == Phase.WAIT_TRANSPORT) G2PairFailure.CONNECTION_TIMEOUT
+            else G2PairFailure.AUTHENTICATION_FAILED
+        fail(owner, incomplete.key, kind)
     }
 
     /** A retry gets its own bounded connection window; an earlier timer loses ownership. */
@@ -174,8 +235,15 @@ class G2BusinessAuthCoordinator(
         if (owner.legs.containsKey(endpointId)) fail(owner, endpointId)
     }
 
+    /** The 8403 result or its retry owner already verified this attempt. */
     @Synchronized
-    fun cancel() { generation++; current = null }
+    internal fun failEnterpriseEndpoint(endpointId: String, expectedGeneration: Long, attempt: EnterpriseAttempt) {
+        val owner = current?.takeIf { it.generation == expectedGeneration } ?: return
+        if (owner.legs.containsKey(endpointId)) fail(owner, endpointId, attempt = attempt)
+    }
+
+    @Synchronized
+    fun cancel() { generation++; current = null; lastFailure = null }
 
     @Synchronized
     fun generationFor(endpointId: String, session: Long, attempt: Long): Long? {
@@ -197,8 +265,16 @@ class G2BusinessAuthCoordinator(
         return ReadyAttempt(leg.session, leg.attempt)
     }
 
-    private fun fail(owner: PairOwner, endpointId: String) {
+    private fun fail(
+        owner: PairOwner,
+        endpointId: String,
+        kind: G2PairFailure = G2PairFailure.AUTHENTICATION_FAILED,
+        attempt: EnterpriseAttempt? = owner.legs[endpointId]?.let {
+            if (it.session > 0L && it.attempt > 0L) EnterpriseAttempt(it.session, it.attempt) else null
+        },
+    ) {
         if (current !== owner) return
+        lastFailure = Failure(owner.generation, kind, attempt)
         current = null
         onFailed(owner.sn, owner.generation, endpointId)
     }
