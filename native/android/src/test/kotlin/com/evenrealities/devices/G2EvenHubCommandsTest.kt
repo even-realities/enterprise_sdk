@@ -108,6 +108,50 @@ class G2EvenHubCommandsTest {
         assertNull(bounded.accept(incoming(packets[1]).also { it[2] = 5 }, 1))
     }
 
+    @Test fun negotiatedAttAndWireLengthBothBoundFramesIncludingTheFinalCrc() {
+        val payload = ByteArray(2038) { it.toByte() }
+        for ((limit, expected) in listOf(147 to 147, 244 to 244, 517 to 263)) {
+            val packets = G2EvenHubTransport.packets(payload, 7, limit)
+            assertEquals(expected, packets.maxOf { it.size })
+            assertArrayEquals(payload, assembleOutgoing(packets).payload)
+        }
+        // One extra payload byte after a full final frame needs a positive trailer fragment.
+        val fullFinal = G2EvenHubTransport.packets(ByteArray(234), 7, 244)
+        assertEquals(244, fullFinal.single().size)
+        val splitFinal = G2EvenHubTransport.packets(ByteArray(235), 7, 244)
+        assertEquals(listOf(242, 11), splitFinal.map { it.size })
+        assertArrayEquals(ByteArray(235), assembleOutgoing(splitFinal).payload)
+    }
+
+    @Test fun textUsesThePageOwnersCapacityAndReadsAgainAfterReconnection() {
+        val next = owner.copy(generation = 2, session = 11, attempt = 21)
+        val capacities = mutableMapOf(owner to 244)
+        val host = Host { capacities[it] }
+        host.open()
+        // A page freezes its capacity once. Losing the attempt removes the page, and a new page
+        // must check its own endpoint before it can submit even the CREATE frame.
+        capacities.clear()
+        val text = mapOf("containerId" to 1, "containerName" to "text", "content" to "x".repeat(1999))
+        val beforeFirstText = host.leases.size
+        host.coordinator.execute(owner, "updateText", text)
+        val firstText = host.leases.drop(beforeFirstText).map { it.first.size }
+        assertEquals(9, firstText.size)
+        assertEquals(244, firstText.max())
+        host.coordinator.onDisconnected(owner.endpoint, owner.session, owner.attempt)
+
+        val beforeRejectedCreate = host.leases.size
+        failure("notReady") { host.coordinator.execute(next, "createPage", containers) }
+        assertFalse(host.coordinator.hasPage())
+        assertEquals(beforeRejectedCreate, host.leases.size)
+        capacities[next] = 147
+        host.open(next)
+        val beforeSecondText = host.leases.size
+        host.coordinator.execute(next, "updateText", text)
+        val secondText = host.leases.drop(beforeSecondText).map { it.first.size }
+        assertEquals(15, secondText.size)
+        assertEquals(147, secondText.max())
+    }
+
     @Test fun imageChunksRequireMatchingMetadataAndAdvanceOnlyAfterEachAck() {
         val host = Host(); host.open()
         var outcome: Result<Map<String, Any>>? = null
@@ -449,7 +493,7 @@ class G2EvenHubCommandsTest {
     }
 
     private data class Sent(val request: G2EvenHubCodec.Request, val magic: Int, val sync: Int) { val body get() = request.body }
-    private inner class Host {
+    private inner class Host(resolveWriteLimit: (G2EvenHubOwner) -> Int? = { G2EvenHubTransport.MIN_ATT_WRITE_LENGTH }) {
         val clock = Clock(); val events = mutableListOf<G2EvenHubEvent>(); val requests = mutableListOf<Sent>()
         val leases = mutableListOf<Pair<ByteArray, BleCommandLease>>()
         var rejectSend = false
@@ -473,14 +517,19 @@ class G2EvenHubCommandsTest {
                     expectedName = if (command == G2EvenHubCodec.Command.IMAGE) String(values[2] as ByteArray) else null),
                     (root[2] as Long).toInt(), message.sync)
             }
-        }, clock::schedule, events::add, { clock.now }, { 123 })
-        fun open() { coordinator.execute(owner, "createPage", containers); receiveAck(requests.last()) }
-        fun receiveAck(sent: Sent) {
-            val value = ack(sent.request, sent.magic, sent.sync)
-            receivePayload(value.payload)
+        }, clock::schedule, events::add, { clock.now }, { 123 }, resolveWriteLimit)
+        fun open(target: G2EvenHubOwner = owner) {
+            coordinator.execute(target, "createPage", containers)
+            receiveAck(requests.last(), target)
         }
-        fun receivePayload(payload: ByteArray) {
-            G2EvenHubTransport.packets(payload, 7).forEach { coordinator.onReceive(owner.endpoint, owner.session, owner.attempt, incoming(it)) }
+        fun receiveAck(sent: Sent, target: G2EvenHubOwner = owner) {
+            val value = ack(sent.request, sent.magic, sent.sync)
+            receivePayload(value.payload, target)
+        }
+        fun receivePayload(payload: ByteArray, target: G2EvenHubOwner = owner) {
+            G2EvenHubTransport.packets(payload, 7).forEach {
+                coordinator.onReceive(target.endpoint, target.session, target.attempt, incoming(it))
+            }
         }
     }
     private class Clock {

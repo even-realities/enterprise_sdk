@@ -309,6 +309,34 @@ final class G2EvenHubCommandTests: XCTestCase {
         XCTAssertNil(ledger.consume()) // A duplicate cannot consume B later.
     }
 
+    /// Exercise the incident sizes with the same frame policy used in the
+    /// CoreBluetooth path. ATT framing must preserve the original logical text.
+    func testEvenHubTextFramesRespectSingleATTCapacity() throws {
+        XCTAssertEqual(G2BusinessFrame.writeLimit(for: .evenHub, acknowledged: 512, singleATT: 244), 244)
+        XCTAssertEqual(G2BusinessFrame.writeLimit(for: .evenHub, acknowledged: 180, singleATT: 244), 180)
+        XCTAssertEqual(G2BusinessFrame.writeLimit(for: .deviceSettings, acknowledged: 512, singleATT: 244), 512)
+        XCTAssertEqual(G2BusinessFrame.writeLimit(for: .notification, acknowledged: 512, singleATT: 244), 512)
+        for (textBytes, expectedPacketCount) in [(13, 1), (243, 2), (263, 2), (1999, 9)] {
+            let payload = try XCTUnwrap(requests("updateText", ["containerId": 1, "containerName": "text",
+                "content": String(repeating: "x", count: textBytes)]).first).payload(magic: 42)
+            let limit = G2BusinessFrame.writeLimit(for: .evenHub, acknowledged: 512, singleATT: 244)
+            let packets = try XCTUnwrap(G2BusinessFrame.requests(service: .evenHub, syncID: 4,
+                payload: payload, maximumWriteLength: limit))
+            XCTAssertEqual(packets.count, expectedPacketCount, "UTF-8 body bytes: \(textBytes)")
+            XCTAssertTrue(packets.allSatisfy { $0.count <= 244 })
+            let assembler = G2BusinessAssembler()
+            let messages = packets.compactMap { packet -> G2BusinessFrame? in
+                var reply = packet
+                reply[1] = 0x12
+                reply[7] = 0
+                return assembler.append(reply, now: 0)
+            }
+            XCTAssertEqual(messages.map(\.payload), [payload])
+            XCTAssertNil(G2BusinessFrame.requests(service: .evenHub, syncID: 4, payload: payload,
+                maximumWriteLength: G2BusinessFrame.writeLimit(for: .evenHub, acknowledged: 512, singleATT: 10)))
+        }
+    }
+
     func testNativeFragmentAssemblyBoundsCrcOrderingExpiryAndStreamCount() throws {
         let payload = Data((0..<8200).map { UInt8($0 & 255) })
         let requests = try XCTUnwrap(G2BusinessFrame.requests(service: .evenHub, syncID: 4, payload: payload, maximumWriteLength: 147))

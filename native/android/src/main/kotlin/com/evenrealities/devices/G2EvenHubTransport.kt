@@ -5,16 +5,23 @@ import java.io.ByteArrayOutputStream
 /** Bounded SID224 transport. CRC covers the complete protobuf and occurs only in the final frame. */
 internal object G2EvenHubTransport {
     const val MAX_PAYLOAD = 32768
+    // Enterprise connections admit MTU 150 and up; ATT uses three bytes for opcode and handle.
+    const val MIN_ATT_WRITE_LENGTH = 147
+    private const val HEADER_LENGTH = 8
+    private const val CRC_LENGTH = 2
     data class Message(val sync: Int, val result: Int, val payload: ByteArray)
 
-    /** Minimum enterprise MTU150 allows 147 ATT bytes; larger negotiated MTUs remain optional. */
-    fun packets(payload: ByteArray, sync: Int): List<ByteArray> {
+    /** Respect the ATT value capacity and the one-byte wire length, including CRC in the last frame. */
+    fun packets(payload: ByteArray, sync: Int, maximumWriteLength: Int = MIN_ATT_WRITE_LENGTH): List<ByteArray> {
         require(payload.isNotEmpty() && payload.size <= MAX_PAYLOAD)
+        require(maximumWriteLength >= MIN_ATT_WRITE_LENGTH)
+        val capacity = minOf(255, maximumWriteLength - HEADER_LENGTH)
+        val lastCapacity = capacity - CRC_LENGTH
         val parts = mutableListOf<ByteArray>()
         var offset = 0
         while (offset < payload.size) {
             val remaining = payload.size - offset
-            val count = if (remaining <= 137) remaining else minOf(139, remaining - 1)
+            val count = if (remaining <= lastCapacity) remaining else minOf(capacity, remaining - 1)
             parts += payload.copyOfRange(offset, offset + count)
             offset += count
         }
@@ -22,7 +29,7 @@ internal object G2EvenHubTransport {
         val crc = crc16(payload)
         return parts.mapIndexed { index, part ->
             val last = index == parts.lastIndex
-            byteArrayOf(0xaa.toByte(), 0x21, sync.toByte(), (part.size + if (last) 2 else 0).toByte(),
+            byteArrayOf(0xaa.toByte(), 0x21, sync.toByte(), (part.size + if (last) CRC_LENGTH else 0).toByte(),
                 parts.size.toByte(), (index + 1).toByte(), 224.toByte(), 0x20) + part +
                 if (last) byteArrayOf(crc.toByte(), (crc ushr 8).toByte()) else byteArrayOf()
         }
