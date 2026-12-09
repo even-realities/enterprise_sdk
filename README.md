@@ -4,18 +4,18 @@ Native Android and iOS SDKs for connecting enterprise-authorized Even G2 glasses
 
 ## Install
 
-Current public releases are **iOS 0.1.0-beta.15** and **Android 0.1.0-beta.14**. Firmware must expose the enterprise G2 service; a signed license for the exact glasses SN is required.
+Current public releases are **iOS 0.1.0-beta.16** and **Android 0.1.0-beta.15**. Firmware must expose the enterprise G2 service; a signed license for the exact glasses SN is required.
 
 Android, from Maven Central:
 
 ```kotlin
 repositories { google(); mavenCentral() }
 dependencies {
-    implementation("com.evenrealities.devices:even-devices-native-android:0.1.0-beta.14")
+    implementation("com.evenrealities.devices:even-devices-native-android:0.1.0-beta.15")
 }
 ```
 
-In Xcode, add the package below with **Exact Version 0.1.0-beta.15** and select product **EvenDevicesSDK**:
+In Xcode, add the package below with **Exact Version 0.1.0-beta.16** and select product **EvenDevicesSDK**:
 
 ```text
 https://github.com/even-realities/enterprise_sdk.git

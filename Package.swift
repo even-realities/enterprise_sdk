@@ -7,5 +7,5 @@ let package = Package(
     platforms: [.iOS(.v15)],
     products: [.library(name: "EvenDevicesSDK", targets: ["EvenDevicesSDK"])],
     targets: [.binaryTarget(name: "EvenDevicesSDK",
-                           path: "spm/EvenDevicesSDK-0.1.0-beta.15.xcframework.zip")]
+                           path: "spm/EvenDevicesSDK-0.1.0-beta.16.xcframework.zip")]
 )

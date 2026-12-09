@@ -2,8 +2,7 @@
 
 A UIKit app using only `EvenDevicesSDK`; Flutter and CocoaPods are not required.
 The checked-in Xcode project consumes the repository root binary Swift package
-through the relative path `../..`. It exercises the same immutable beta.14
-XCFramework distributed to remote SPM users.
+through the relative path `../..`. It exercises the XCFramework distributed to SwiftPM users.
 
 ## Build
 
@@ -47,5 +46,5 @@ provide OTA UI; see the SDK integration guide for version-verified OTA APIs.
 
 In Xcode, remove the local package reference, add
 `https://github.com/even-realities/enterprise_sdk.git` with exact version
-`0.1.0-beta.14`, and keep product `EvenDevicesSDK` linked to the app target.
+`0.1.0-beta.16`, and keep product `EvenDevicesSDK` linked to the app target.
 Do not add both local and remote packages defining the same product.

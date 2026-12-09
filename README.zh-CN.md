@@ -4,15 +4,15 @@
 
 ## 接入
 
-当前公开版本为 **iOS 0.1.0-beta.15** 和 **Android 0.1.0-beta.14**。眼镜必须使用支持企业服务的固件，并持有与完整 SN 精确匹配的签名证明。
+当前公开版本为 **iOS 0.1.0-beta.16** 和 **Android 0.1.0-beta.15**。眼镜必须使用支持企业服务的固件，并持有与完整 SN 精确匹配的签名证明。
 
 Android 从 Maven Central 引入：
 
 ```kotlin
-implementation("com.evenrealities.devices:even-devices-native-android:0.1.0-beta.14")
+implementation("com.evenrealities.devices:even-devices-native-android:0.1.0-beta.15")
 ```
 
-iOS 在 Xcode 添加 SPM 地址，选择 **Exact Version 0.1.0-beta.15**、产品 **EvenDevicesSDK**：
+iOS 在 Xcode 添加 SPM 地址，选择 **Exact Version 0.1.0-beta.16**、产品 **EvenDevicesSDK**：
 
 ```text
 https://github.com/even-realities/enterprise_sdk.git
