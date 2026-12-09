@@ -214,11 +214,13 @@ object G2EvenHubCodec {
         }, Layout(widget, containers, menu))
     }
 
-    internal fun packets(request: Request, magic: Int, sync: Int): List<ByteArray> {
+    /** Encode once, then split the complete command using the owning GATT's ATT value capacity. */
+    internal fun packets(request: Request, magic: Int, sync: Int,
+                         maximumWriteLength: Int = G2EvenHubTransport.MIN_ATT_WRITE_LENGTH): List<ByteArray> {
         require(magic in 1..255)
         return G2EvenHubTransport.packets(message {
             scalar(1, request.command.request.toLong()); scalar(2, magic.toLong()); bytes(request.command.requestBranch, request.body)
-        }, sync)
+        }, sync, maximumWriteLength)
     }
 
     /** An actual, correctly typed response oneof is required before proto3 defaults are meaningful. */

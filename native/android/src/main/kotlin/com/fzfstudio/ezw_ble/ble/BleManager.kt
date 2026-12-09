@@ -3102,6 +3102,15 @@ class BleManager private constructor() {
         return submitted
     }
 
+    /** READY has retired the connection admission, so only the exact live GATT can supply its MTU. */
+    @Synchronized
+    internal fun ownedCommonWriteLimit(attempt: BleBusinessConnectionAttempt): Int? {
+        val device = findConnectedDevice(attempt.uuid) ?: return null
+        val live = device.myGatt?.let { captureReceiveIdentity(it) }
+        if (live != attempt || !device.hasCompleteGattReadiness()) return null
+        return device.writeLimitBytes
+    }
+
     /** Positive queue admission for standalone SDK one-way commands; existing void ABI stays intact. */
     @Synchronized
     fun enqueueOwnedCommonCommand(attempt: BleBusinessConnectionAttempt, data: ByteArray,

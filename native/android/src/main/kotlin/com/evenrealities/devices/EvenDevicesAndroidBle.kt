@@ -97,6 +97,10 @@ class EvenDevicesAndroidBle private constructor() {
             check(manager.enqueueOwnedCommonCommand(
                 BleBusinessConnectionAttempt(owner.endpoint, owner.session, owner.attempt), packet, commandLease))
         },
+        // The page coordinator snapshots the 8401 command leg's capacity before starting writes.
+        resolveWriteLimit = { owner ->
+            manager.ownedCommonWriteLimit(BleBusinessConnectionAttempt(owner.endpoint, owner.session, owner.attempt))
+        },
         schedule = { delay, action ->
             val task = Runnable { action() }
             callbackHandler.postDelayed(task, delay)

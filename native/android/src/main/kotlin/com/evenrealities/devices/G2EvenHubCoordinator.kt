@@ -17,13 +17,23 @@ data class G2EvenHubEvent(val owner: G2EvenHubOwner, val operation: Long, val ph
 }
 
 /** Native page lease, all-command queue, image chunk progression and transport receive ownership. */
-class G2EvenHubCoordinator(
+class G2EvenHubCoordinator internal constructor(
     private val send: (G2EvenHubOwner, ByteArray, BleCommandLease) -> Unit,
     private val schedule: (Long, () -> Unit) -> (() -> Unit),
     private val onEvent: (G2EvenHubEvent) -> Unit,
     private val now: () -> Long = { System.nanoTime() / 1_000_000 },
     private val sessionIds: () -> Long = { nextSession() },
+    private val resolveWriteLimit: (G2EvenHubOwner) -> Int?,
 ) {
+    /** Preserve the standalone coordinator ABI and safe baseline when no native endpoint is supplied. */
+    constructor(
+        send: (G2EvenHubOwner, ByteArray, BleCommandLease) -> Unit,
+        schedule: (Long, () -> Unit) -> (() -> Unit),
+        onEvent: (G2EvenHubEvent) -> Unit,
+        now: () -> Long = { System.nanoTime() / 1_000_000 },
+        sessionIds: () -> Long = { nextSession() },
+    ) : this(send, schedule, onEvent, now, sessionIds, { G2EvenHubTransport.MIN_ATT_WRITE_LENGTH })
+
     /** A decoder belongs to one confirmed page audio lease, never to the SDK singleton. */
     internal interface AudioDecoder : AutoCloseable {
         fun decode(bytes: ByteArray): ByteArray?
@@ -44,7 +54,9 @@ class G2EvenHubCoordinator(
     }
 
     private class Page(val owner: G2EvenHubOwner, val operation: Long, val session: Long,
-                       var layout: G2EvenHubCodec.Layout, val inputOwners: List<G2EvenHubOwner>) {
+                       var layout: G2EvenHubCodec.Layout, val inputOwners: List<G2EvenHubOwner>,
+                       // Keep retries and heartbeats on the capacity resolved for this physical attempt.
+                       val writeLimit: Int) {
         // Admission requires a successful enable ACK; disable/close revoke before their write.
         val audioDecoders = mutableMapOf<String, AudioDecoder>()
         val audioProcessors = mutableMapOf<String, G2AudioPcmProcessor>()
@@ -137,14 +149,15 @@ class G2EvenHubCoordinator(
         if (command == "createPage") {
             val session = sessionIds()
             val requests = G2EvenHubCodec.prepare(command, parameters, session)
-            // Force transport bounds checking before creating a page lease or publishing opening.
-            G2EvenHubCodec.packets(requests.single(), 1, 1)
             if (page != null) throw G2EvenHubException("busy")
             if (ready?.pending != null) throw G2EvenHubException("busy")
             require(inputOwners.isNotEmpty() && inputOwners.size <= 2 && inputOwners.contains(owner) &&
                 inputOwners.map { it.endpoint }.distinct().size == inputOwners.size &&
                 inputOwners.all { it.sn == owner.sn && it.generation == owner.generation && it.session > 0 && it.attempt > 0 })
-            val current = Page(owner, ++sequence, session, requests.single().layout!!, inputOwners.toList())
+            // Resolve the command endpoint before taking the page lease or publishing opening.
+            val writeLimit = requireWriteLimit(owner)
+            G2EvenHubCodec.packets(requests.single(), 1, 1, writeLimit)
+            val current = Page(owner, ++sequence, session, requests.single().layout!!, inputOwners.toList(), writeLimit)
             page = current
             // Already admitted startup-failure tails must not arrive after a newly created page.
             ready?.let { old -> old.writeLease.invalidate(); ready = Ready(old.owners) }
@@ -159,7 +172,7 @@ class G2EvenHubCoordinator(
         val nextCount = current.heartbeatCount % UINT32 + 1
         val requests = G2EvenHubCodec.prepare(command, parameters, current.session, current.layout,
             count = nextCount, mapSession = nextImageSession())
-        requests.forEach { G2EvenHubCodec.packets(it, 1, 1) }
+        requests.forEach { G2EvenHubCodec.packets(it, 1, 1, current.writeLimit) }
         if (command == "shutdownPage") {
             requestClose(current, Job(requests, completion))
             return current.operation
@@ -373,13 +386,20 @@ class G2EvenHubCoordinator(
             ?.let { finish(it, "failed", "disconnected") }
     }
 
+    /** An absent or undersized ATT capacity cannot authorize writes for a stale connection. */
+    private fun requireWriteLimit(owner: G2EvenHubOwner): Int =
+        resolveWriteLimit(owner)?.takeIf { it >= G2EvenHubTransport.MIN_ATT_WRITE_LENGTH }
+            ?: throw G2EvenHubException("notReady")
+
     private fun submitWithoutPage(owner: G2EvenHubOwner, parameters: Map<String, Any?>,
                                   completion: ((Result<Map<String, Any>>) -> Unit)?): Long {
         val connection = ready?.takeIf { owner in it.owners } ?: throw G2EvenHubException("notReady")
         if (connection.pending != null) throw G2EvenHubException("busy")
         val request = G2EvenHubCodec.prepare("menuStartupFailed", parameters, 1).single()
+        val writeLimit = requireWriteLimit(owner)
         val number = ++commandSequence
-        val packets = G2EvenHubCodec.packets(request, ((number - 1) % 255 + 1).toInt(), (number and 255).toInt())
+        val packets = G2EvenHubCodec.packets(request, ((number - 1) % 255 + 1).toInt(),
+            (number and 255).toInt(), writeLimit)
         val operation = ++sequence
         val job = Job(listOf(request), completion)
         connection.pending = job
@@ -445,7 +465,7 @@ class G2EvenHubCoordinator(
         val request = job.requests[job.index]
         val pending = Pending(job, request, ((number - 1) % 255 + 1).toInt(), (number and 255).toInt(),
             if (request.command.response < 0) current.oneWayLease else BleCommandLease())
-        val packets = G2EvenHubCodec.packets(pending.request, pending.magic, pending.sync)
+        val packets = G2EvenHubCodec.packets(pending.request, pending.magic, pending.sync, current.writeLimit)
         // Reserve pending ownership before any host event, scheduler or BLE callback can reenter.
         current.pending = pending
         if (pending.request.command.response >= 0) pending.cancelTimeout = schedule(3000) {
