@@ -2,11 +2,15 @@
 
 Native Android and iOS SDKs for connecting enterprise-authorized Even G2 glasses. No Flutter runtime is required. [中文](README.zh-CN.md).
 
+## What's new in 0.1.0-beta.16
+
+Even Hub now splits long text commands using the Bluetooth connection's single-write ATT capacity. iOS keeps acknowledged Bluetooth writes and logs fragment length, sequence and the original CoreBluetooth error on failure. Android uses the negotiated capacity for the current GATT connection. The native SDK handles fragmentation and page heartbeats. [Release source and checksums](https://github.com/even-realities/enterprise_sdk/blob/0.1.0-beta.16/release.json).
+
 ## Install
 
-Current public releases are **iOS 0.1.0-beta.16** and **Android 0.1.0-beta.15**. Firmware must expose the enterprise G2 service; a signed license for the exact glasses SN is required.
+**iOS 0.1.0-beta.16** is available through SwiftPM. **Android 0.1.0-beta.16** can be built as a local Maven package while Maven Central publication is pending. See the [Android guide](docs/enterprise/enterprise-android-sdk.md#install-with-gradle). Firmware must expose the enterprise G2 service, and the app needs a signed license for the exact glasses SN.
 
-Android, from Maven Central:
+Android, using the latest Maven Central release:
 
 ```kotlin
 repositories { google(); mavenCentral() }
