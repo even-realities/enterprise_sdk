@@ -31,6 +31,14 @@ struct G2BusinessFrame {
                      service.rawValue, 0x20] + body + [UInt8(crc & 0xff), UInt8(crc >> 8)])
     }
 
+    /// Even Hub frames must fit one ATT write. CoreBluetooth's acknowledged
+    /// limit may admit a long write, so also honor the single-ATT value limit
+    /// reported for unacknowledged writes. The actual write remains acknowledged.
+    static func writeLimit(for service: G2BusinessService,
+                           acknowledged: Int, singleATT: Int) -> Int {
+        service == .evenHub ? min(acknowledged, singleATT) : acknowledged
+    }
+
     /// Fragment the complete protobuf; only the last packet carries its CRC.
     /// Packet size follows the actual ATT write limit and the one-byte wire length.
     static func requests(service: G2BusinessService, syncID: UInt8, payload: Data,

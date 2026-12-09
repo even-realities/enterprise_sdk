@@ -80,6 +80,8 @@ public final class EvenDevicesG2SDK: NSObject {
     // Keep safe command metadata in unified logging as well as the attached
     // console: losing the developer console must not erase the first breakpoint.
     private static let businessLog = Logger(subsystem: "com.evenrealities.devices", category: "G2Business")
+    // Keep routine fragment traces at debug level because heartbeats use the same transport.
+    private static let evenHubATTLog = Logger(subsystem: "com.evenrealities.devices", category: "EvenHubATT")
 
     private let namespace: String
     private let autoReconnect: Bool
@@ -238,22 +240,26 @@ public final class EvenDevicesG2SDK: NSObject {
         guard G2BusinessFrame.magicRandom(in: payload) == magicRandom else {
             completion(.failure(.malformedPayload)); return
         }
+        let acknowledgedLimit = endpoint.peripheral.maximumWriteValueLength(for: .withResponse)
+        let singleATTLimit = endpoint.peripheral.maximumWriteValueLength(for: .withoutResponse)
+        let frameLimit = G2BusinessFrame.writeLimit(for: service,
+            acknowledged: acknowledgedLimit, singleATT: singleATTLimit)
         nextCommandSyncID = nextCommandSyncID == UInt8.max ? 1 : nextCommandSyncID + 1
         guard let packets = G2BusinessFrame.requests(service: service,
             syncID: nextCommandSyncID, payload: payload,
-            maximumWriteLength: endpoint.peripheral.maximumWriteValueLength(for: .withResponse)) else {
+            maximumWriteLength: frameLimit) else {
             completion(.failure(.packetTooLarge)); return
         }
         let command = BusinessCommand(service: service, magicRandom: magicRandom,
             syncID: nextCommandSyncID, packets: packets, responseRequired: responseRequired,
             completion: completion)
         endpoint.command = command
-        endpoint.writeLedger.begin(command)
         if service == .deviceSettings {
             logBusiness("send", endpoint: endpoint, command: command,
                 details: businessWireSummary(packets[0]))
         }
-        endpoint.peripheral.writeValue(packets[0], for: rx, type: .withResponse)
+        submitBusinessPacket(command, on: endpoint, characteristic: rx,
+            details: "withResponseMax=\(acknowledgedLimit) singleATTMax=\(singleATTLimit) frameLimit=\(frameLimit) logicalBytes=\(payload.count)")
         // Keep the owner and exact command object in the timeout closure. A
         // callback from a retired session cannot complete its replacement.
         command.timeout = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self, weak owner, weak endpoint, weak command] _ in
@@ -379,6 +385,38 @@ public final class EvenDevicesG2SDK: NSObject {
         endpoint.command = nil
         command.timeout?.invalidate()
         command.completion(result)
+    }
+
+    /// Register each fragment with its exact command before submitting it, so
+    /// only its acknowledged write callback can advance the sequence.
+    private func submitBusinessPacket(_ command: BusinessCommand, on endpoint: Endpoint,
+                                      characteristic: CBCharacteristic, details: String = "") {
+        endpoint.writeLedger.begin(command)
+        if command.service == .evenHub {
+            logEvenHubATT("submit", endpoint: endpoint, command: command, details: details)
+        }
+        endpoint.peripheral.writeValue(command.packets[command.packetIndex],
+                                       for: characteristic, type: .withResponse)
+    }
+
+    /// Correlate ATT callbacks with G2 fragments without copying
+    /// payload contents, device identifiers or error userInfo into the console.
+    private func logEvenHubATT(_ stage: String, endpoint: Endpoint, command: BusinessCommand,
+                               error: NSError? = nil, details: String = "") {
+        let index = command.packetIndex
+        let errorDomain = error?.domain ?? "none"
+        let errorCode = error.map { String($0.code) } ?? "none"
+        let message = "stage=\(stage)" +
+            " side=\(endpoint.side.rawValue) connection=\(session?.generation ?? 0) attempt=\(endpoint.attemptGeneration)" +
+            " service=\(command.service.rawValue) sync=\(command.syncID) magic=\(command.magicRandom)" +
+            " fragment=\(index + 1)/\(command.packets.count) frameBytes=\(command.packets[index].count)" +
+            " writeType=withResponse errorDomain=\(errorDomain) errorCode=\(errorCode)"
+        let entry = details.isEmpty ? message : "\(message) \(details)"
+        if error == nil {
+            Self.evenHubATTLog.debug("\(entry, privacy: .public)")
+        } else {
+            Self.evenHubATTLog.error("\(entry, privacy: .public)")
+        }
     }
 
     /// These diagnostics contain transport identity and numeric protocol
@@ -978,6 +1016,12 @@ extension EvenDevicesG2SDK: CBPeripheralDelegate {
             // Drain the ATT owner even after its application timeout. A stale
             // callback cannot acknowledge a later command on this endpoint.
             let written = endpoint.writeLedger.consume()
+            if let written, written.service == .evenHub {
+                // A late callback can still explain a timeout. Its ledger owner
+                // is used for logging only and cannot advance a live command.
+                logEvenHubATT(endpoint.command === written ? "callback" : "lateCallback",
+                    endpoint: endpoint, command: written, error: error as NSError?)
+            }
             guard let command = endpoint.command, written === command else {
                 if written?.service == .deviceSettings || endpoint.command?.service == .deviceSettings {
                     logBusiness("writeCallbackUnowned", endpoint: endpoint, command: endpoint.command,
@@ -994,8 +1038,7 @@ extension EvenDevicesG2SDK: CBPeripheralDelegate {
             }
             command.packetIndex += 1
             if command.packetIndex < command.packets.count {
-                endpoint.writeLedger.begin(command)
-                endpoint.peripheral.writeValue(command.packets[command.packetIndex], for: characteristic, type: .withResponse)
+                submitBusinessPacket(command, on: endpoint, characteristic: characteristic)
                 return
             }
             command.writeAcknowledged = true
