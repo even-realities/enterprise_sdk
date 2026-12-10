@@ -2,24 +2,24 @@
 
 Native Android and iOS SDKs for connecting enterprise-authorized Even G2 glasses. No Flutter runtime is required. [中文](README.zh-CN.md).
 
-## What's new in 0.1.0-beta.16
+## What's new in 0.1.0-beta.17
 
-Even Hub now splits long text commands using the Bluetooth connection's single-write ATT capacity. iOS keeps acknowledged Bluetooth writes and logs fragment length, sequence and the original CoreBluetooth error on failure. Android uses the negotiated capacity for the current GATT connection. The native SDK handles fragmentation and page heartbeats. [Release source and checksums](https://github.com/even-realities/enterprise_sdk/blob/0.1.0-beta.16/release.json).
+On a first-time iOS connection, the SDK starts the second G2 temple after enterprise authorization succeeds on the first. Initial setup allows more time for the iOS pairing prompt. A previously ready pair continues to recover both temples in parallel. Android ships the same runtime behavior as beta.16. [Release source and checksums](https://github.com/even-realities/enterprise_sdk/blob/0.1.0-beta.17/release.json).
 
 ## Install
 
-**iOS 0.1.0-beta.16** is available through SwiftPM. **Android 0.1.0-beta.16** can be built as a local Maven package while Maven Central publication is pending. See the [Android guide](docs/enterprise/enterprise-android-sdk.md#install-with-gradle). Firmware must expose the enterprise G2 service, and the app needs a signed license for the exact glasses SN.
+**iOS 0.1.0-beta.17** is available through SwiftPM. **Android 0.1.0-beta.17** can be built as a local Maven package while Maven Central publication is pending. See the [Android guide](docs/enterprise/enterprise-android-sdk.md#install-with-gradle). Firmware must expose the enterprise G2 service, and the app needs a signed license for the exact glasses SN.
 
 Android, using the latest Maven Central release:
 
 ```kotlin
 repositories { google(); mavenCentral() }
 dependencies {
-    implementation("com.evenrealities.devices:even-devices-native-android:0.1.0-beta.15")
+    implementation("com.evenrealities.devices:even-devices-native-android:0.1.0-beta.16")
 }
 ```
 
-In Xcode, add the package below with **Exact Version 0.1.0-beta.16** and select product **EvenDevicesSDK**:
+In Xcode, add the package below with **Exact Version 0.1.0-beta.17** and select product **EvenDevicesSDK**:
 
 ```text
 https://github.com/even-realities/enterprise_sdk.git

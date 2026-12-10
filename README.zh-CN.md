@@ -2,21 +2,21 @@
 
 用于连接企业授权 Even G2 眼镜的 Android Kotlin / iOS Swift SDK，不依赖 Flutter 运行时。[English](README.md)。
 
-## 0.1.0-beta.16 更新
+## 0.1.0-beta.17 更新
 
-Even Hub 长文本指令按当前蓝牙连接的 ATT 单次写入容量分片。iOS 保留带响应写入，记录分片长度、序号及失败时的原始 CoreBluetooth 错误。Android 使用当前 GATT 连接协商的写入容量。分片和页面心跳由原生 SDK 处理。[发布源码与校验值](https://github.com/even-realities/enterprise_sdk/blob/0.1.0-beta.16/release.json)。
+iOS 首次连接时，第一条镜腿通过企业验签后才开始连接第二条，并给系统配对确认留出更多时间。已进入过 READY 的同一副眼镜仍可并行恢复左右腿。Android 延续 beta.16 的运行行为。[发布源码与校验值](https://github.com/even-realities/enterprise_sdk/blob/0.1.0-beta.17/release.json)。
 
 ## 接入
 
-**iOS 0.1.0-beta.16** 已通过 SwiftPM 提供。**Android 0.1.0-beta.16** 可构建为本地 Maven 包，Maven Central 发布待完成。详见 [Android 接入指南](docs/enterprise/enterprise-android-sdk.md#install-with-gradle)。眼镜必须使用支持企业服务的固件，应用须持有与完整 SN 精确匹配的签名证明。
+**iOS 0.1.0-beta.17** 已通过 SwiftPM 提供。**Android 0.1.0-beta.17** 可构建为本地 Maven 包，Maven Central 发布待完成。详见 [Android 接入指南](docs/enterprise/enterprise-android-sdk.md#install-with-gradle)。眼镜必须使用支持企业服务的固件，应用须持有与完整 SN 精确匹配的签名证明。
 
 Android 从 Maven Central 引入当前公开版本：
 
 ```kotlin
-implementation("com.evenrealities.devices:even-devices-native-android:0.1.0-beta.15")
+implementation("com.evenrealities.devices:even-devices-native-android:0.1.0-beta.16")
 ```
 
-iOS 在 Xcode 添加 SPM 地址，选择 **Exact Version 0.1.0-beta.16**、产品 **EvenDevicesSDK**：
+iOS 在 Xcode 添加 SPM 地址，选择 **Exact Version 0.1.0-beta.17**、产品 **EvenDevicesSDK**：
 
 ```text
 https://github.com/even-realities/enterprise_sdk.git

@@ -1,19 +1,19 @@
 {
-  "version": "0.1.0-beta.16",
+  "version": "0.1.0-beta.17",
   "license": "Apache-2.0",
   "upstream_source_commit": "f931d52d4716fd150f885f5168b64faabf20783a",
   "upstream_source_archive": "source/native-sdk-0.1.0-beta.14.tar.gz",
   "android": {
-    "coordinate": "com.evenrealities.devices:even-devices-native-android:0.1.0-beta.16",
-    "url": "https://repo.maven.apache.org/maven2/com/evenrealities/devices/even-devices-native-android/0.1.0-beta.16/even-devices-native-android-0.1.0-beta.16.aar",
-    "sha256": "be590fa8bc053bbcbe18327d703a1c0899fa30581fdfc74d8722e6e1ecac1c4b",
+    "coordinate": "com.evenrealities.devices:even-devices-native-android:0.1.0-beta.17",
+    "url": "https://repo.maven.apache.org/maven2/com/evenrealities/devices/even-devices-native-android/0.1.0-beta.17/even-devices-native-android-0.1.0-beta.17.aar",
+    "sha256": "6bbe227b039f7730f237cc12def81799d48f3ce65b91f1ef08c89768720ca400",
     "publication": "pending"
   },
   "ios": {
     "product": "EvenDevicesSDK",
     "package": "https://github.com/even-realities/enterprise_sdk.git",
-    "zip": "spm/EvenDevicesSDK-0.1.0-beta.16.xcframework.zip",
-    "sha256": "b321b3740562e103c65708b081b197d3a14ebb49f91e329a11603d219026a501"
+    "zip": "spm/EvenDevicesSDK-0.1.0-beta.17.xcframework.zip",
+    "sha256": "73d0f5429b16a8783fc994975f2fd49c8a283406e23381d3fbe7724f0da2c4f3"
   },
-  "source_commit": "a1fab2d16f45f3c9351ad71712f53d9c835fd4a7"
+  "source_commit": "0139fb401e19377a303e2a337d8ac46eaac76dac"
 }

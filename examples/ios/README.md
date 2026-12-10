@@ -46,5 +46,5 @@ provide OTA UI; see the SDK integration guide for version-verified OTA APIs.
 
 In Xcode, remove the local package reference, add
 `https://github.com/even-realities/enterprise_sdk.git` with exact version
-`0.1.0-beta.16`, and keep product `EvenDevicesSDK` linked to the app target.
+`0.1.0-beta.17`, and keep product `EvenDevicesSDK` linked to the app target.
 Do not add both local and remote packages defining the same product.
