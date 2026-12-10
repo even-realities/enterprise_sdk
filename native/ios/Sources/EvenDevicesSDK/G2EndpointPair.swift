@@ -30,3 +30,26 @@ public struct G2EndpointPair: Equatable {
         return G2EndpointPair(left: left, right: right)
     }
 }
+
+/// CoreBluetooth does not expose a bond check. Only recovery of this SDK's
+/// previously READY pair can use the fast path; saved UUIDs only locate legs.
+enum G2PairConnectionPlan: Equatable {
+    case firstPair, knownRecovery
+
+    init(pair: G2EndpointPair, readyRecoveryPair: G2EndpointPair?) {
+        self = readyRecoveryPair == pair ? .knownRecovery : .firstPair
+    }
+
+    var initialSides: [G2Side] {
+        self == .firstPair ? [.left] : [.left, .right]
+    }
+
+    func peerAfterAuthorization(of side: G2Side) -> G2Side? {
+        self == .firstPair && side == .left ? .right : nil
+    }
+
+    var authorizationSubscriptionTimeout: TimeInterval {
+        // A cold 8403 subscription can wait for the user to confirm the system prompt.
+        self == .firstPair ? 30 : 3
+    }
+}

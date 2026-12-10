@@ -123,6 +123,8 @@ public final class EvenDevicesG2SDK: NSObject {
     private var reconnectSerial: String?
     // Keep UUID values, never stale CoreBluetooth objects, across transport reset.
     private var reconnectEndpoints: G2EndpointPair?
+    // Admission to parallel recovery lasts only for the current connection intent.
+    private var readyRecoveryPair: G2EndpointPair?
     // Synchronous CoreBluetooth lookup is deferred until the host is active.
     private var pendingConnection: (serial: String, retry: Int, endpoints: G2EndpointPair)?
     private var foregroundObserver: NSObjectProtocol?
@@ -201,6 +203,7 @@ public final class EvenDevicesG2SDK: NSObject {
         // own proof or endpoint lookup subsequently fails admission.
         reconnectSerial = nil
         reconnectEndpoints = nil
+        readyRecoveryPair = nil
         reconnectDelay = 1
         beginConnection(serialNumber: serialNumber, authRetryCount: 0, endpointIDs: endpointIDs)
     }
@@ -510,16 +513,27 @@ public final class EvenDevicesG2SDK: NSObject {
                                     attemptGeneration: nextAttemptGeneration)
         let owner = Session(serial: serialNumber, proof: proof,
                             generation: nextSessionGeneration, authRetryCount: authRetryCount,
+                            pair: ids,
+                            connectionPlan: G2PairConnectionPlan(pair: ids, readyRecoveryPair: readyRecoveryPair),
                             endpoints: [.left: leftAttempt, .right: rightAttempt])
         session = owner
         reconnectSerial = nil
         reconnectEndpoints = ids
-        for endpoint in [leftAttempt, rightAttempt] {
-            emit(.connecting, owner: owner, endpoint: endpoint)
-            central.connect(endpoint.peripheral)
-            armTimeout(endpoint, owner: owner, phase: .connecting,
-                       failure: .connectionFailed, seconds: 15)
+        for side in owner.connectionPlan.initialSides {
+            startConnection(side, owner: owner)
         }
+    }
+
+    private func startConnection(_ side: G2Side, owner: Session) {
+        guard session === owner, let endpoint = owner.endpoints[side],
+              endpoint.phase == .queued else { return }
+        emit(.connecting, owner: owner, endpoint: endpoint)
+        // A native event handler can synchronously disconnect before BLE starts.
+        guard session === owner, endpoint.phase == .queued else { return }
+        endpoint.phase = .connecting
+        central.connect(endpoint.peripheral)
+        armTimeout(endpoint, owner: owner, phase: .connecting,
+                   failure: .connectionFailed, seconds: 15)
     }
 
     /// Cancellation retires the owner before asking CoreBluetooth to disconnect.
@@ -530,6 +544,7 @@ public final class EvenDevicesG2SDK: NSObject {
         scheduledReconnectID = nil
         reconnectSerial = nil
         reconnectEndpoints = nil
+        readyRecoveryPair = nil
         reconnectBackoff.removeAll()
         if let op = ota { finishOta(op, phase: "cancelled", disconnectLink: false) }
         retireSession(reconnect: false)
@@ -546,7 +561,7 @@ public final class EvenDevicesG2SDK: NSObject {
             if let command = endpoint.command {
                 interrupted.append((endpoint, command))
             }
-            if endpoint.peripheral.state != .disconnected {
+            if endpoint.phase != .queued, endpoint.peripheral.state != .disconnected {
                 canceling.insert(ObjectIdentifier(endpoint.peripheral))
                 central.cancelPeripheralConnection(endpoint.peripheral)
             }
@@ -590,7 +605,7 @@ public final class EvenDevicesG2SDK: NSObject {
     }
 
     private func completeEnterpriseGate(_ endpoint: Endpoint, owner: Session) {
-        guard endpoint.phase == .authorizationWriting,
+        guard session === owner, endpoint.phase == .authorizationWriting,
               endpoint.authWriteAcknowledged, endpoint.authResultAccepted,
               let tx = endpoint.tx else { return }
         endpoint.timeout?.invalidate()
@@ -598,6 +613,11 @@ public final class EvenDevicesG2SDK: NSObject {
         endpoint.peripheral.setNotifyValue(true, for: tx)
         armTimeout(endpoint, owner: owner, phase: .businessSubscribing,
                    failure: .businessNotificationFailed)
+        // The first leg's 8403 write and result have both succeeded. Only now
+        // can the other leg begin a GATT attempt that might prompt for pairing.
+        if let peer = owner.connectionPlan.peerAfterAuthorization(of: endpoint.side) {
+            startConnection(peer, owner: owner)
+        }
     }
 
     private func completeBusinessAuth(_ endpoint: Endpoint, owner: Session) {
@@ -608,6 +628,7 @@ public final class EvenDevicesG2SDK: NSObject {
         endpoint.phase = .ready
         if let stream = endpoint.streamTX { endpoint.peripheral.setNotifyValue(true, for: stream) }
         if owner.endpoints.values.allSatisfy({ $0.phase == .ready }) {
+            readyRecoveryPair = owner.pair
             // Menu launch events can arrive before any page is created; bind
             // their admissible sources only after whole-pair business AUTH.
             evenHub.setReadyOwners(evenHubSources(owner))
@@ -657,30 +678,34 @@ public final class EvenDevicesG2SDK: NSObject {
         let proof: EnterpriseBindingProof
         let generation: UInt64
         let authRetryCount: Int
+        let pair: G2EndpointPair
+        let connectionPlan: G2PairConnectionPlan
         let endpoints: [G2Side: Endpoint]
 
         init(serial: String, proof: EnterpriseBindingProof, generation: UInt64,
-             authRetryCount: Int,
+             authRetryCount: Int, pair: G2EndpointPair, connectionPlan: G2PairConnectionPlan,
              endpoints: [G2Side: Endpoint]) {
             self.serial = serial
             self.proof = proof
             self.generation = generation
             self.authRetryCount = authRetryCount
+            self.pair = pair
+            self.connectionPlan = connectionPlan
             self.endpoints = endpoints
         }
 
-        func endpoint(for peripheral: CBPeripheral) -> Endpoint? {
-            endpoints.values.first { $0.peripheral === peripheral }
+        func endpoint(for peripheral: CBPeripheral, includingQueued: Bool = false) -> Endpoint? {
+            endpoints.values.first { $0.peripheral === peripheral && (includingQueued || $0.phase != .queued) }
         }
     }
 
     private final class Endpoint {
-        enum Phase { case connecting, discovering, authorizationSubscribing,
+        enum Phase { case queued, connecting, discovering, authorizationSubscribing,
                     authorizationWriting, businessSubscribing, businessWriting, ready, otaRebooted }
         let side: G2Side
         let peripheral: CBPeripheral
         let attemptGeneration: UInt64
-        var phase: Phase = .connecting
+        var phase: Phase = .queued
         var authorization: CBCharacteristic?
         var rx: CBCharacteristic?
         var tx: CBCharacteristic?
@@ -775,8 +800,12 @@ extension EvenDevicesG2SDK: CBCentralManagerDelegate {
     }
 
     public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
-        guard let owner = session, let endpoint = owner.endpoint(for: peripheral),
-              endpoint.phase == .connecting else {
+        let owner = session
+        let endpoint = owner?.endpoint(for: peripheral, includingQueued: true)
+        // A queued leg has not been claimed by this attempt. A late callback
+        // must neither unlock its GATT work nor cancel a connection we did not start.
+        if endpoint?.phase == .queued { return }
+        guard let owner, let endpoint, endpoint.phase == .connecting else {
             // A stale didConnect never becomes a new owner. It also must not
             // add a barrier that a reset peripheral can never discharge.
             if central.state == .poweredOn && peripheral.state == .connected {
@@ -793,7 +822,8 @@ extension EvenDevicesG2SDK: CBCentralManagerDelegate {
     public func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral,
                                error: Error?) {
         canceling.remove(ObjectIdentifier(peripheral))
-        if let owner = session, let endpoint = owner.endpoint(for: peripheral) {
+        if let owner = session, let endpoint = owner.endpoint(for: peripheral),
+           endpoint.phase == .connecting {
             if autoReconnect && G2ReconnectBackoff.isInvalidParameters(error) {
                 var backoff = reconnectBackoff[owner.serial] ?? G2ReconnectBackoff()
                 reconnectDelay = backoff.registerInvalidParameters()
@@ -928,7 +958,8 @@ extension EvenDevicesG2SDK: CBPeripheralDelegate {
         endpoint.phase = .authorizationSubscribing
         peripheral.setNotifyValue(true, for: auth)
         armTimeout(endpoint, owner: owner, phase: .authorizationSubscribing,
-                   failure: .authorizationNotificationFailed)
+                   failure: .authorizationNotificationFailed,
+                   seconds: owner.connectionPlan.authorizationSubscriptionTimeout)
     }
 
     public func peripheral(_ peripheral: CBPeripheral,

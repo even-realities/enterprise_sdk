@@ -101,10 +101,10 @@ sequenceDiagram
     SDK-->>App: discovered(SN, side, endpointID)
     App->>SDK: connectG2(serialNumber: SN)
     SDK->>SDK: Exact SN lookup; reject if absent
-    par Left temple
-        SDK->>L: Encrypted connection, 8450 discovery
-        SDK->>L: Subscribe/write 8403 proof
-        L-->>SDK: Enterprise verification success
+    SDK->>L: Encrypted connection, 8450 discovery
+    SDK->>L: Subscribe/write 8403 proof
+    L-->>SDK: Enterprise verification success
+    par Left temple business authentication
         SDK->>L: Subscribe 8402, business AUTH via 8401
         L-->>SDK: Business AUTH success
     and Right temple
@@ -258,6 +258,14 @@ scan again, ensure both temples are powered, and check whether another phone/app
 holds them. `deviceNotSeen` occurs before enterprise authorization and does not
 mean the signature was rejected. `waitingForForeground` can occur while retrieving
 an explicit pair; foreground the app to continue.
+
+A host-initiated connection starts the left temple first. After the left
+temple passes enterprise authorization, the SDK starts the right temple.
+Each 8403 notification subscription can wait up to 30 seconds for iOS
+pairing confirmation. Automatic recovery of the same pair after whole-pair
+READY still connects in parallel with the shorter subscription timeout.
+Keep the host's pairing flow open until the SDK reports whole-pair READY,
+failure, or disconnection.
 
 ## Public API reference
 

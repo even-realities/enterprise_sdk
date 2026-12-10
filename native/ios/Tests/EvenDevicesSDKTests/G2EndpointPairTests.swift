@@ -32,4 +32,26 @@ final class G2EndpointPairTests: XCTestCase {
         XCTAssertNil(G2EndpointPair.select(serialNumber: sn,
             advertised: [sn: [.left: right]], preferred: known))
     }
+
+    func testFirstPairStartsLeftAndUnlocksRightAfterLeftAuthorization() throws {
+        let pair = try XCTUnwrap(G2EndpointPair(left: left, right: right))
+        let plan = G2PairConnectionPlan(pair: pair, readyRecoveryPair: nil)
+        XCTAssertEqual(plan.initialSides, [.left])
+        XCTAssertEqual(plan.peerAfterAuthorization(of: .left), .right)
+        XCTAssertNil(plan.peerAfterAuthorization(of: .right))
+        XCTAssertEqual(plan.authorizationSubscriptionTimeout, 30)
+    }
+
+    func testOnlyRecoveryOfTheExactReadyPairUsesParallelConnection() throws {
+        let pair = try XCTUnwrap(G2EndpointPair(left: left, right: right))
+        let ready = G2PairConnectionPlan(pair: pair, readyRecoveryPair: pair)
+        XCTAssertEqual(ready.initialSides, [.left, .right])
+        XCTAssertNil(ready.peerAfterAuthorization(of: .left))
+        XCTAssertEqual(ready.authorizationSubscriptionTimeout, 3)
+
+        let other = try XCTUnwrap(G2EndpointPair(left: left, right: UUID()))
+        let cold = G2PairConnectionPlan(pair: other, readyRecoveryPair: pair)
+        XCTAssertEqual(cold.initialSides, [.left])
+        XCTAssertEqual(cold.authorizationSubscriptionTimeout, 30)
+    }
 }
