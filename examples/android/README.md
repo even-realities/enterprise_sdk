@@ -22,10 +22,10 @@ The pinned build uses Gradle 8.12, AGP 8.7.3, Kotlin 2.1.10, compileSdk 36 and N
 5. Display text. Heartbeat is owned by native. Enable microphone only after page activation; the log reports decoded PCM byte counts, not raw audio content.
 6. Close the page and wait for `closed` before time sync. Disconnect before another host app takes over the glasses.
 
-This example uses `implementation project(':sdk')` to validate the source under review. To consume the public release, remove `:sdk` from `settings.gradle` and replace the dependency with:
+This example uses `implementation project(':sdk')` to validate the source under review. To use the Maven Central release, remove `:sdk` from the `include` list and remove its `projectDir` assignment in `settings.gradle`. In `app/build.gradle`, replace the project dependency with the following dependency.
 
 ```groovy
-implementation 'com.evenrealities.devices:even-devices-native-android:0.1.0-beta.14'
+implementation 'com.evenrealities.devices:even-devices-native-android:0.1.0-beta.17'
 ```
 
 Keep `google()` and `mavenCentral()` available. A build or emulator launch does not validate Bluetooth authorization, PCM or an OTA installation on physical hardware. For all ten Even Hub commands and native OTA APIs, use the repository's Android SDK integration guide.

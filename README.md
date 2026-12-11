@@ -4,18 +4,23 @@ Native Android and iOS SDKs for connecting enterprise-authorized Even G2 glasses
 
 ## What's new in 0.1.0-beta.17
 
-On a first-time iOS connection, the SDK starts the second G2 temple after enterprise authorization succeeds on the first. Initial setup allows more time for the iOS pairing prompt. A previously ready pair continues to recover both temples in parallel. Android ships the same runtime behavior as beta.16. [Release source and checksums](https://github.com/even-realities/enterprise_sdk/blob/0.1.0-beta.17/release.json).
+On first-time G2 pairing, the iOS SDK completes enterprise authorization on the left temple before connecting the right. The initial subscription to authorization notifications allows up to 30 seconds for the iOS pairing prompt. If the pair has already reached READY in the same connection attempt, both temples reconnect in parallel. Android retains the runtime behavior of beta.16.
+
+The Android POM and AAR are available on Maven Central. The AAR's SHA-256 matches the release record, and the iOS sample builds against the SwiftPM release tag. First-time pairing on physical glasses still needs verification. [Release record and checksums](https://github.com/even-realities/enterprise_sdk/blob/0.1.0-beta.17/release.json).
 
 ## Install
 
-**iOS 0.1.0-beta.17** is available through SwiftPM. **Android 0.1.0-beta.17** can be built as a local Maven package while Maven Central publication is pending. See the [Android guide](docs/enterprise/enterprise-android-sdk.md#install-with-gradle). Firmware must expose the enterprise G2 service, and the app needs a signed license for the exact glasses SN.
+Install **0.1.0-beta.17** from Maven Central on Android or SwiftPM on iOS. Firmware must expose the enterprise G2 service, and the app needs a signed license for the exact glasses SN. [Maven Central POM](https://repo.maven.apache.org/maven2/com/evenrealities/devices/even-devices-native-android/0.1.0-beta.17/even-devices-native-android-0.1.0-beta.17.pom) · [Android AAR](https://repo.maven.apache.org/maven2/com/evenrealities/devices/even-devices-native-android/0.1.0-beta.17/even-devices-native-android-0.1.0-beta.17.aar) · [SwiftPM package](https://github.com/even-realities/enterprise_sdk/blob/0.1.0-beta.17/Package.swift)
 
-Android, using the latest Maven Central release:
+In Gradle, add the repository and dependency.
 
 ```kotlin
-repositories { google(); mavenCentral() }
+repositories {
+    google()
+    mavenCentral()
+}
 dependencies {
-    implementation("com.evenrealities.devices:even-devices-native-android:0.1.0-beta.16")
+    implementation("com.evenrealities.devices:even-devices-native-android:0.1.0-beta.17")
 }
 ```
 

@@ -261,9 +261,10 @@ an explicit pair; foreground the app to continue.
 
 A host-initiated connection starts the left temple first. After the left
 temple passes enterprise authorization, the SDK starts the right temple.
-Each 8403 notification subscription can wait up to 30 seconds for iOS
-pairing confirmation. Automatic recovery of the same pair after whole-pair
-READY still connects in parallel with the shorter subscription timeout.
+During initial pairing, the 8403 authorization notification subscription
+waits up to 30 seconds for the iOS pairing prompt. If the pair has already
+reached READY in the same connection attempt, both temples reconnect in
+parallel with the shorter subscription timeout.
 Keep the host's pairing flow open until the SDK reports whole-pair READY,
 failure, or disconnection.
 

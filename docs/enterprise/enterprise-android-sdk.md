@@ -2,7 +2,7 @@
 
 The Even Devices Android SDK connects an Android App directly to enterprise-enabled Even G2 glasses. It runs in Kotlin/Java without Flutter. It owns Bluetooth connections, license selection and authorization, dual-leg business authentication, Even Hub pages and heartbeat, glasses microphone decoding, time synchronization, and G2 firmware upgrades.
 
-This guide describes **0.1.0-beta.17** from the local Maven distribution.
+This guide describes **0.1.0-beta.17**, available from Maven Central. [Maven Central POM](https://repo.maven.apache.org/maven2/com/evenrealities/devices/even-devices-native-android/0.1.0-beta.17/even-devices-native-android-0.1.0-beta.17.pom) · [Android AAR](https://repo.maven.apache.org/maven2/com/evenrealities/devices/even-devices-native-android/0.1.0-beta.17/even-devices-native-android-0.1.0-beta.17.aar)
 
 For Even Hub concepts and development guidance, continue with [Even Hub: Get Started / Overview](https://hub.evenrealities.com/docs/get-started/overview). The Kotlin interfaces and limits below describe this native release; JavaScript Web SDK names are not interchangeable with them.
 
@@ -20,9 +20,7 @@ Keep application UI, runtime permissions, license delivery, content generation, 
 
 ## Install with Gradle
 
-Use the beta.17 local Maven distribution while its Maven Central publication is pending. Add the extracted `maven/` directory as a Maven repository alongside `google()` and `mavenCentral()`.
-
-Add `mavenCentral()` to dependency resolution and pin the artifact in the App module:
+Add `mavenCentral()` to dependency resolution and pin the artifact in the app module. If you use a local Maven distribution, also add its extracted `maven/` directory to your repositories.
 
 ```kotlin
 // settings.gradle.kts
