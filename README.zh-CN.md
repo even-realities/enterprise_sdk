@@ -4,16 +4,18 @@
 
 ## 0.1.0-beta.17 更新
 
-iOS 首次连接时，第一条镜腿通过企业验签后才开始连接第二条，并给系统配对确认留出更多时间。已进入过 READY 的同一副眼镜仍可并行恢复左右腿。Android 延续 beta.16 的运行行为。[发布源码与校验值](https://github.com/even-realities/enterprise_sdk/blob/0.1.0-beta.17/release.json)。
+iOS 首次配对 G2 时，SDK 先在左镜腿完成企业授权，再连接右镜腿。首次订阅授权通知时，SDK 最多等待 30 秒，供用户确认 iOS 系统配对提示。如果这副眼镜在同一次连接尝试中已进入过 READY，重连时两侧镜腿仍并行连接。Android 的运行行为与 beta.16 相同。
+
+Android 的 POM 和 AAR 均可从 Maven Central 下载，AAR 的 SHA-256 与发布记录一致。iOS 示例已使用 SwiftPM 发布标签构建。G2 真机首次配对仍待验证。[发布记录与校验值](https://github.com/even-realities/enterprise_sdk/blob/0.1.0-beta.17/release.json)
 
 ## 接入
 
-**iOS 0.1.0-beta.17** 已通过 SwiftPM 提供。**Android 0.1.0-beta.17** 可构建为本地 Maven 包，Maven Central 发布待完成。详见 [Android 接入指南](docs/enterprise/enterprise-android-sdk.md#install-with-gradle)。眼镜必须使用支持企业服务的固件，应用须持有与完整 SN 精确匹配的签名证明。
+**0.1.0-beta.17** 可通过 Android 的 Maven Central 和 iOS 的 SwiftPM 安装。眼镜必须使用支持企业服务的固件，应用须持有与完整 SN 精确匹配的签名证明。[Maven Central POM](https://repo.maven.apache.org/maven2/com/evenrealities/devices/even-devices-native-android/0.1.0-beta.17/even-devices-native-android-0.1.0-beta.17.pom) · [Android AAR](https://repo.maven.apache.org/maven2/com/evenrealities/devices/even-devices-native-android/0.1.0-beta.17/even-devices-native-android-0.1.0-beta.17.aar) · [SwiftPM 包](https://github.com/even-realities/enterprise_sdk/blob/0.1.0-beta.17/Package.swift)
 
-Android 从 Maven Central 引入当前公开版本：
+Android 在依赖仓库中加入 `mavenCentral()`，并在应用模块中添加依赖。
 
 ```kotlin
-implementation("com.evenrealities.devices:even-devices-native-android:0.1.0-beta.16")
+implementation("com.evenrealities.devices:even-devices-native-android:0.1.0-beta.17")
 ```
 
 iOS 在 Xcode 添加 SPM 地址，选择 **Exact Version 0.1.0-beta.17**、产品 **EvenDevicesSDK**：
