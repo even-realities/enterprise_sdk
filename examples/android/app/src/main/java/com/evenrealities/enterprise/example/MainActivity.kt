@@ -185,10 +185,22 @@ class MainActivity : Activity() {
         appendLog(if (actual) "Loaded native license bundle" else "No issued license loaded: scanning works; connection is denied")
     }
 
+
+    /** The SDK sends scan results as JSON text; turn it into maps and lists. */
+    private fun jsonToKotlin(v: Any?): Any? = when (v) {
+        is org.json.JSONObject -> v.keys().asSequence().associateWith { jsonToKotlin(v.get(it)) }
+        is org.json.JSONArray -> (0 until v.length()).map { jsonToKotlin(v.get(it)) }
+        else -> v
+    }
+
     /** Merge exact-SN observations while retaining the original Android address and name. */
     private fun acceptDiscovery(event: NativeBleEvent) {
         if (event.type.name != "SCAN_RESULT") return
-        val raw = event.value as? Map<*, *> ?: return
+        val raw = when (val v = event.value) {
+            is Map<*, *> -> v
+            is String -> runCatching { jsonToKotlin(org.json.JSONObject(v)) as? Map<*, *> }.getOrNull()
+            else -> null
+        } ?: return
         if (raw["isPureScanResult"] == true) return
         val sn = raw["sn"] as? String ?: return
         val legs = candidates.getOrPut(sn) { linkedMapOf() }
